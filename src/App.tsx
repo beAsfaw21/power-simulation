@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ADAMA_ASSETS,
   DEFAULT_SIMULATION_PARAMS,
@@ -6,21 +6,29 @@ import {
   RESEARCH_MEMBERS,
   SCENARIOS,
 } from './data/adamaDefaults';
+import {
+  addDaysToDateIso,
+  evaluateInstantStepAtSecond,
+  getTodayEthiopiaDateIso,
+} from './engine/astronomyAndWeather';
 import { runMicrogridSimulation } from './engine/microgridEngine';
 import {
   AppView,
   ImportedGeoFeature,
+  LiveWeatherPayload,
   PythonBackendStatus,
   ResearchTask,
   ScenarioDefinition,
   ScenarioId,
   SimulationParams,
   SimulationResult,
+  SimulationSpeed,
 } from './types/microgrid';
 import { TopTelemetryBar } from './components/TopTelemetryBar';
 import { LeftSidebar } from './components/LeftSidebar';
 import { RightInspectorPanel } from './components/RightInspectorPanel';
 import { BottomSimulationDock } from './components/BottomSimulationDock';
+import { WeatherControlPanel } from './components/WeatherControlPanel';
 import { AdamaNeighborhoodScene } from './components/three/AdamaNeighborhoodScene';
 import { GisMapView } from './components/views/GisMapView';
 import { ElectricalNetworkView } from './components/views/ElectricalNetworkView';
@@ -39,15 +47,26 @@ export default function App() {
   const [activeView, setActiveView] = useState<AppView>('twin_3d');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  const [weatherPanelOpen, setWeatherPanelOpen] = useState(false);
 
   const [activeScenarioId, setActiveScenarioId] = useState<ScenarioId>('A');
-  const [params, setParams] = useState<SimulationParams>(DEFAULT_SIMULATION_PARAMS);
+  const [simulationDate, setSimulationDate] = useState<string>(() => getTodayEthiopiaDateIso());
+  const [params, setParams] = useState<SimulationParams>(() => ({
+    ...DEFAULT_SIMULATION_PARAMS,
+    simulationDate: getTodayEthiopiaDateIso(),
+  }));
   const [selectedAssetId, setSelectedAssetId] = useState<string>('solar_pv_park');
 
-  // Playback state
+  // Centralized 24-Hour Simulation Clock (Africa/Addis_Ababa)
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [speedMult, setSpeedMult] = useState<number>(2);
-  const [currentHourIndex, setCurrentHourIndex] = useState<number>(11); // Start at 11:00 EAT Adama midday
+  const [speedMult, setSpeedMult] = useState<SimulationSpeed>(60); // 60x = 1 sim hr / real min
+  const [simSeconds, setSimSeconds] = useState<number>(11 * 3600 + 30 * 60); // 11:30:00 EAT default
+  const simSecondsRef = useRef<number>(simSeconds);
+  simSecondsRef.current = simSeconds;
+
+  // Live Weather Feed State (Mode A)
+  const [liveWeather, setLiveWeather] = useState<LiveWeatherPayload | null>(null);
+  const [liveWeatherLoading, setLiveWeatherLoading] = useState<boolean>(false);
 
   // GIS State
   const [importedGeoFeatures, setImportedGeoFeatures] = useState<ImportedGeoFeature[]>([]);
@@ -86,6 +105,39 @@ export default function App() {
       // ignore
     }
   }, [researchTasks]);
+
+  const refreshLiveWeather = useCallback(async () => {
+    setLiveWeatherLoading(true);
+    try {
+      const resp = await fetch('/api/weather/live');
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const payload = (await resp.json()) as LiveWeatherPayload;
+      setLiveWeather(payload);
+    } catch (err) {
+      setLiveWeather({
+        available: false,
+        source: 'Open-Meteo API (Offline)',
+        locationName: 'Adama, Oromia, Ethiopia',
+        latitude: 8.54,
+        longitude: 39.27,
+        timezone: 'Africa/Addis_Ababa',
+        fetchedAt: new Date().toISOString(),
+        observedAt: null,
+        provenanceLabel: 'Synthetic scenario weather',
+        current: null,
+        hourly: [],
+        error: err instanceof Error ? err.message : 'Network error',
+      });
+    } finally {
+      setLiveWeatherLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (params.weatherOperatingMode === 'live' && !liveWeather && !liveWeatherLoading) {
+      refreshLiveWeather();
+    }
+  }, [params.weatherOperatingMode, liveWeather, liveWeatherLoading, refreshLiveWeather]);
 
   const refreshBackendStatus = useCallback(async (overrideUrl?: string) => {
     try {
@@ -181,13 +233,19 @@ export default function App() {
     refreshBackendStatus();
   }, [refreshBackendStatus]);
 
-  // Local transparent TypeScript prototype model (always available offline)
+  // Local transparent TypeScript prototype model (coupled to simulationDate, weather, and Mode A/B)
   const localPrototypeResult = useMemo(
     () => ({
-      ...runMicrogridSimulation(params, activeScenarioId, ADAMA_ASSETS),
+      ...runMicrogridSimulation(
+        { ...params, simulationDate },
+        activeScenarioId,
+        ADAMA_ASSETS,
+        liveWeather
+      ),
+      simulationSpeed: speedMult,
       pythonBackendConnected: false,
     }),
-    [params, activeScenarioId]
+    [params, simulationDate, activeScenarioId, liveWeather, speedMult]
   );
 
   // When Python FastAPI backend is connected, fetch live Python solver results
@@ -204,7 +262,7 @@ export default function App() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        params,
+        params: { ...params, simulationDate },
         scenarioId: activeScenarioId,
         backendUrl: backendStatus.backendUrl,
       }),
@@ -217,7 +275,12 @@ export default function App() {
       })
       .then((data) => {
         if (!cancelled && data && Array.isArray(data.steps) && data.steps.length > 0) {
-          setBackendSimResult({ ...data, pythonBackendConnected: true });
+          setBackendSimResult({
+            ...data,
+            simulationDate,
+            simulationSpeed: speedMult,
+            pythonBackendConnected: true,
+          });
         }
       })
       .catch(() => {
@@ -234,35 +297,92 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [backendStatus.connected, backendStatus.backendUrl, params, activeScenarioId]);
+  }, [backendStatus.connected, backendStatus.backendUrl, params, simulationDate, activeScenarioId, speedMult]);
 
   const simulationResult =
     backendStatus.connected && backendSimResult ? backendSimResult : localPrototypeResult;
 
-  // Clamp hour index when duration changes (24h <-> 72h)
-  useEffect(() => {
-    if (currentHourIndex >= simulationResult.steps.length) {
-      setCurrentHourIndex(0);
-    }
-  }, [simulationResult.steps.length, currentHourIndex]);
+  const horizonSeconds = simulationResult.steps.length * 3600;
 
-  // Simulation Playback Loop
+  // Clamp simSeconds if horizon shrinks from 72h back to 24h
+  useEffect(() => {
+    if (simSeconds >= horizonSeconds) {
+      setSimSeconds((prev) => prev % horizonSeconds);
+    }
+  }, [horizonSeconds, simSeconds]);
+
+  // Single centralized simulation clock loop (real-time scaled 0.5x..600x + midnight date rollover)
   useEffect(() => {
     if (!isPlaying) return;
-    const stepMs = Math.max(180, Math.round(900 / speedMult));
-    const timer = window.setInterval(() => {
-      setCurrentHourIndex((prev) => (prev + 1) % simulationResult.steps.length);
-    }, stepMs);
-    return () => window.clearInterval(timer);
-  }, [isPlaying, speedMult, simulationResult.steps.length]);
+    let rafId = 0;
+    let lastTs = performance.now();
+    let lastCommitTs = lastTs;
+    let accumSimSec = simSecondsRef.current;
 
-  const currentStep =
-    simulationResult.steps[currentHourIndex] ?? simulationResult.steps[0];
+    const tick = (now: number) => {
+      const dtRealSec = Math.min(0.25, Math.max(0, (now - lastTs) / 1000));
+      lastTs = now;
+      accumSimSec += dtRealSec * speedMult;
+
+      if (accumSimSec >= horizonSeconds) {
+        const rolledCycles = Math.floor(accumSimSec / horizonSeconds);
+        const daysToAdd = rolledCycles * Math.max(1, Math.round(horizonSeconds / 86400));
+        accumSimSec = accumSimSec % horizonSeconds;
+        setSimulationDate((prevDate) => {
+          const next = addDaysToDateIso(prevDate, daysToAdd);
+          setParams((p) => ({ ...p, simulationDate: next }));
+          return next;
+        });
+      }
+
+      // Commit at ~16 Hz (60 ms) for silky HH:MM:SS HUD + smooth 3D sun progression without React overload
+      if (now - lastCommitTs >= 60) {
+        lastCommitTs = now;
+        setSimSeconds(accumSimSec);
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      setSimSeconds(accumSimSec % horizonSeconds);
+    };
+  }, [isPlaying, speedMult, horizonSeconds]);
+
+  const currentDayOffset = Math.floor(simSeconds / 86400);
+  const effectiveDateIso = addDaysToDateIso(simulationDate, currentDayOffset);
+
+  const {
+    step: currentStep,
+    solar: currentSolar,
+    weather: currentWeather,
+  } = useMemo(
+    () =>
+      evaluateInstantStepAtSecond(
+        simulationResult.steps,
+        simSeconds,
+        params,
+        effectiveDateIso,
+        liveWeather
+      ),
+    [simulationResult.steps, simSeconds, params, effectiveDateIso, liveWeather]
+  );
+
   const activeScenario =
     SCENARIOS.find((s) => s.id === activeScenarioId) ?? SCENARIOS[0];
 
   const handleUpdateParams = (patch: Partial<SimulationParams>) => {
+    if (patch.simulationDate) {
+      setSimulationDate(patch.simulationDate);
+    }
     setParams((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleChangeDate = (nextDate: string) => {
+    setSimulationDate(nextDate);
+    setParams((prev) => ({ ...prev, simulationDate: nextDate }));
   };
 
   const handleSelectScenario = (scenario: ScenarioDefinition) => {
@@ -271,13 +391,13 @@ export default function App() {
       ...prev,
       ...scenario.patchParams,
     }));
-    setCurrentHourIndex(
+    const targetHour =
       scenario.patchParams.outageStartHour !== undefined &&
-        scenario.patchParams.outageDurationHours &&
-        scenario.patchParams.outageDurationHours < 24
+      scenario.patchParams.outageDurationHours &&
+      scenario.patchParams.outageDurationHours < 24
         ? scenario.patchParams.outageStartHour
-        : 12
-    );
+        : 12;
+    setSimSeconds(targetHour * 3600);
   };
 
   const handleRunHorizon = (hours: 24 | 72) => {
@@ -289,15 +409,36 @@ export default function App() {
           ? 72
           : Math.min(prev.outageDurationHours, hours),
     }));
-    setCurrentHourIndex(0);
+    setSimSeconds(0);
     setIsPlaying(true);
   };
 
+  const handleRestartDay = () => {
+    const dayStartSec = Math.floor(simSeconds / 86400) * 86400;
+    setSimSeconds(dayStartSec);
+  };
+
+  const handleJumpToSolarMilestone = (milestone: 'sunrise' | 'noon' | 'sunset' | 'midnight') => {
+    const dayBase = Math.floor(simSeconds / 86400) * 86400;
+    const targetOffset =
+      milestone === 'sunrise'
+        ? currentSolar.sunriseSeconds
+        : milestone === 'noon'
+        ? currentSolar.solarNoonSeconds
+        : milestone === 'sunset'
+        ? currentSolar.sunsetSeconds
+        : 0;
+    setSimSeconds(dayBase + targetOffset);
+  };
+
   const handleReset = () => {
+    const today = getTodayEthiopiaDateIso();
     setIsPlaying(false);
     setActiveScenarioId('A');
-    setParams(DEFAULT_SIMULATION_PARAMS);
-    setCurrentHourIndex(11);
+    setSimulationDate(today);
+    setParams({ ...DEFAULT_SIMULATION_PARAMS, simulationDate: today });
+    setSimSeconds(11 * 3600 + 30 * 60);
+    setSpeedMult(60);
   };
 
   const handleUpdateTask = (taskId: string, patch: Partial<ResearchTask>) => {
@@ -321,12 +462,25 @@ export default function App() {
       <TopTelemetryBar
         activeScenario={activeScenario}
         currentStep={currentStep}
+        solar={currentSolar}
+        weather={currentWeather}
+        simulationDate={effectiveDateIso}
+        speedMult={speedMult}
+        weatherPanelOpen={weatherPanelOpen}
+        onToggleWeatherPanel={() => setWeatherPanelOpen((v) => !v)}
         strategy={params.strategy}
         engineLabel={simulationResult.engineLabel}
         backendStatus={backendStatus}
         backendSimLoading={backendSimLoading}
         onOpenBackendConfig={() => setActiveView('scientific_register')}
-        onExportCsv={() => exportSimulationCsv(simulationResult)}
+        onExportCsv={() =>
+          exportSimulationCsv(simulationResult, {
+            simulationDate,
+            weatherMode: currentWeather.mode,
+            weatherCondition: currentWeather.condition,
+            simulationSpeed: speedMult,
+          })
+        }
         onToggleMobileNav={() => setMobileNavOpen((v) => !v)}
         onToggleMobileInspector={() => setMobileInspectorOpen((v) => !v)}
       />
@@ -344,19 +498,37 @@ export default function App() {
             <AdamaNeighborhoodScene
               assets={ADAMA_ASSETS}
               step={currentStep}
+              solar={currentSolar}
+              weather={currentWeather}
               allSteps={simulationResult.steps}
               params={params}
               onUpdateParams={handleUpdateParams}
               selectedAssetId={selectedAssetId}
               onSelectAsset={setSelectedAssetId}
-              cloudCoverPct={params.cloudCoverPct}
-              floodActive={params.floodSeverityActive}
+              cloudCoverPct={currentWeather.cloudCoverPct}
+              floodActive={
+                params.floodSeverityActive ||
+                (currentWeather.condition === 'thunderstorm' && currentWeather.rainfallMmPerHr >= 24)
+              }
               speedMult={speedMult}
               isPlaying={isPlaying && activeView === 'twin_3d'}
               importedFeatures={importedGeoFeatures}
               showActualGisLayer={showActualGisLayer}
             />
           </div>
+
+          {/* Interactive Collapsible Weather Control Panel */}
+          <WeatherControlPanel
+            open={weatherPanelOpen}
+            onClose={() => setWeatherPanelOpen(false)}
+            weather={currentWeather}
+            solar={currentSolar}
+            params={params}
+            onUpdateParams={handleUpdateParams}
+            liveWeather={liveWeather}
+            liveWeatherLoading={liveWeatherLoading}
+            onRefreshLiveWeather={refreshLiveWeather}
+          />
 
           {activeView === 'gis_map' && (
             <GisMapView
@@ -446,19 +618,24 @@ export default function App() {
         isPlaying={isPlaying}
         onTogglePlay={() => setIsPlaying((v) => !v)}
         onReset={handleReset}
+        onRestartDay={handleRestartDay}
+        simulationDate={effectiveDateIso}
+        onChangeDate={handleChangeDate}
+        simSeconds={simSeconds}
+        totalHours={simulationResult.steps.length}
+        onSeekSeconds={(sec) => setSimSeconds(sec)}
+        onJumpToSolarMilestone={handleJumpToSolarMilestone}
         speedMult={speedMult}
         onChangeSpeed={setSpeedMult}
-        currentHourIndex={currentHourIndex}
-        totalHours={simulationResult.steps.length}
-        onSeekHour={(h) => {
-          setIsPlaying(false);
-          setCurrentHourIndex(h);
-        }}
+        solar={currentSolar}
+        weather={currentWeather}
+        weatherPanelOpen={weatherPanelOpen}
+        onToggleWeatherPanel={() => setWeatherPanelOpen((v) => !v)}
         params={params}
-        onUpdateParams={handleUpdateParams}
         onRunHorizon={handleRunHorizon}
         currentStep={currentStep}
       />
     </div>
   );
 }
+

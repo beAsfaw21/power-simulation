@@ -1,15 +1,32 @@
 import React from 'react';
-import { Download, Menu, ShieldAlert, Cpu, SlidersHorizontal, Unplug, CheckCircle2 } from 'lucide-react';
+import {
+  Download,
+  Menu,
+  ShieldAlert,
+  Cpu,
+  SlidersHorizontal,
+  Unplug,
+  CheckCircle2,
+  CloudSun,
+} from 'lucide-react';
 import {
   DispatchStrategy,
   HourlySimulationStep,
+  InstantWeatherState,
   PythonBackendStatus,
   ScenarioDefinition,
+  SolarGeometry,
 } from '../types/microgrid';
 
 interface TopTelemetryBarProps {
   activeScenario: ScenarioDefinition;
   currentStep: HourlySimulationStep;
+  solar?: SolarGeometry;
+  weather?: InstantWeatherState;
+  simulationDate?: string;
+  speedMult?: number;
+  weatherPanelOpen?: boolean;
+  onToggleWeatherPanel?: () => void;
   strategy: DispatchStrategy;
   engineLabel: string;
   backendStatus: PythonBackendStatus;
@@ -29,6 +46,12 @@ const STRATEGY_LABELS: Record<DispatchStrategy, string> = {
 export const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
   activeScenario,
   currentStep,
+  solar,
+  weather,
+  simulationDate = '2026-06-21',
+  speedMult = 60,
+  weatherPanelOpen = false,
+  onToggleWeatherPanel,
   strategy,
   engineLabel,
   backendStatus,
@@ -54,10 +77,13 @@ export const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
       ? 'text-amber-400'
       : 'text-rose-400';
 
+  const displayTime = solar?.formattedTime ?? currentStep.label;
+  const displayDate = solar?.dateIso ?? simulationDate;
+
   return (
-    <header className="h-12 bg-[#0B0F17] border-b border-slate-800 px-3 lg:px-4 flex items-center justify-between gap-3 shrink-0">
+    <header className="h-12 bg-[#0B0F17] border-b border-slate-800 px-3 lg:px-4 flex items-center justify-between gap-2.5 shrink-0">
       {/* Zone 1: Brand Title & Backend Connection Indicator */}
-      <div className="flex items-center gap-2.5 min-w-0 shrink">
+      <div className="flex items-center gap-2 min-w-0 shrink">
         <button
           type="button"
           onClick={onToggleMobileNav}
@@ -87,9 +113,9 @@ export const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
           <span>
             {backendStatus.connected
               ? backendSimLoading
-                ? 'Python FastAPI (Solving...)'
-                : 'Python Backend: Connected'
-              : 'Python Backend: Disconnected'}
+                ? 'Python (Solving...)'
+                : 'Python: Connected'
+              : 'Python: Disconnected'}
           </span>
         </button>
         <span className="hidden 2xl:inline text-xs text-slate-500 whitespace-nowrap truncate">
@@ -98,25 +124,29 @@ export const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
         </span>
       </div>
 
-      {/* Zone 2: Live Simulation Telemetry (Compact on md/lg, full on xl+) */}
-      <div className="hidden md:flex items-center gap-2.5 lg:gap-3.5 text-xs font-mono-tabular text-slate-300 whitespace-nowrap min-w-0 overflow-hidden">
+      {/* Zone 2: Live Ethiopia Clock, Weather & Scenario Telemetry */}
+      <div className="hidden md:flex items-center gap-2.5 text-xs font-mono-tabular text-slate-300 whitespace-nowrap min-w-0 overflow-hidden">
         <span className="truncate">
-          <span className="text-slate-500 mr-1">Scenario</span>
           <span className="text-cyan-300 font-medium">{activeScenario.code}</span>
-          <span className="hidden lg:inline text-cyan-300 font-medium"> · {activeScenario.shortTitle}</span>
+          <span className="hidden xl:inline text-slate-400 ml-1">· {STRATEGY_LABELS[strategy]}</span>
         </span>
-        <span className="hidden xl:inline text-slate-700" aria-hidden="true">/</span>
-        <span className="hidden xl:inline">
-          <span className="text-slate-500 mr-1.5">Controller</span>
-          <span className="text-slate-200">{STRATEGY_LABELS[strategy]}</span>
+        <span className="text-slate-700" aria-hidden="true">|</span>
+        <span title="Ethiopia Standard Time (Africa/Addis_Ababa)">
+          <span className="text-slate-400 mr-1.5">{displayDate}</span>
+          <span className="text-slate-100 font-semibold">{displayTime}</span>
+          <span className="text-slate-500 ml-1">EAT</span>
+          <span className="hidden lg:inline text-cyan-400 ml-1.5">({speedMult}x)</span>
         </span>
-        <span className="text-slate-700" aria-hidden="true">/</span>
-        <span>
-          <span className="text-slate-500 mr-1">Clock</span>
-          <span className="text-slate-100 font-semibold">{currentStep.label} EAT</span>
-        </span>
-        <span className="hidden lg:inline text-slate-700" aria-hidden="true">/</span>
-        <span className={`hidden lg:inline font-medium ${statusTone}`}>
+        {weather && (
+          <>
+            <span className="hidden lg:inline text-slate-700" aria-hidden="true">|</span>
+            <span className="hidden lg:inline text-slate-200">
+              {weather.conditionLabel} · {weather.temperatureC.toFixed(1)}°C
+            </span>
+          </>
+        )}
+        <span className="hidden xl:inline text-slate-700" aria-hidden="true">|</span>
+        <span className={`hidden xl:inline font-medium ${statusTone}`}>
           {currentStep.networkStatus === 'Flood Isolation' && (
             <ShieldAlert className="w-3.5 h-3.5 inline mr-1 -mt-0.5" />
           )}
@@ -124,8 +154,23 @@ export const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
         </span>
       </div>
 
-      {/* Zone 3: Primary Action & Mobile Inspector Toggle */}
-      <div className="flex items-center gap-2 shrink-0">
+      {/* Zone 3: Weather Drawer Toggle & Export */}
+      <div className="flex items-center gap-1.5 shrink-0">
+        {onToggleWeatherPanel && (
+          <button
+            type="button"
+            onClick={onToggleWeatherPanel}
+            aria-pressed={weatherPanelOpen}
+            className={`px-2.5 py-1.5 text-xs font-medium rounded border flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              weatherPanelOpen
+                ? 'bg-cyan-600/25 border-cyan-500/60 text-cyan-200'
+                : 'bg-[#07090E] border-slate-700 text-slate-200 hover:bg-slate-800'
+            }`}
+          >
+            <CloudSun className="w-3.5 h-3.5 text-amber-300" />
+            <span className="hidden sm:inline">Weather</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onToggleMobileInspector}
@@ -147,3 +192,4 @@ export const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
     </header>
   );
 };
+

@@ -53,6 +53,7 @@ export interface Asset3DModelProps {
   showProvenanceRings: boolean;
   showBuildings: boolean;
   isNight: boolean;
+  lightDimFactor?: number;
   isPlaying: boolean;
   speedMult: number;
   onSelect: (id: string) => void;
@@ -144,6 +145,7 @@ export const Asset3DModel: React.FC<Asset3DModelProps> = ({
   showProvenanceRings,
   showBuildings,
   isNight,
+  lightDimFactor,
   isPlaying,
   speedMult,
   onSelect,
@@ -160,14 +162,15 @@ export const Asset3DModel: React.FC<Asset3DModelProps> = ({
     ? allocation.allocatedKw > 0.2 && !isFloodIsolated
     : step.totalServedKw > 5;
 
+  const duskGlow = lightDimFactor ?? (isNight ? 1 : 0);
   const windowEmissive = isFloodIsolated
     ? '#7F1D1D'
     : isPowered
-    ? isNight
+    ? duskGlow > 0.25
       ? '#FCD34D'
       : '#BAE6FD'
     : '#0F172A';
-  const windowIntensity = isPowered ? (isNight ? 0.85 : 0.12) : 0.02;
+  const windowIntensity = isPowered ? 0.1 + duskGlow * 0.85 : 0.02;
 
   const txTelemetry = useMemo(() => {
     if (asset.type !== 'transformer' && asset.type !== 'pole_transformer') {

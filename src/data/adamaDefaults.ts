@@ -58,6 +58,17 @@ export const DEFAULT_SIMULATION_PARAMS: SimulationParams = {
   outageStartHour: 6,
   outageDurationHours: 0,
   distributionTopology: 'radial',
+
+  // 24-Hour Time & Dynamic Weather Extensions
+  simulationDate: '2026-06-21',
+  weatherCondition: 'automatic',
+  weatherOperatingMode: 'scenario',
+  weatherPresetId: 'clear_sunny',
+  windDirectionDeg: 115,
+  rainfallMmPerHr: 0,
+  relativeHumidityPct: 40,
+  visibilityKm: 24,
+  streetLightingPeakKw: 8,
 };
 
 export const ADAMA_ASSETS: MicrogridAsset[] = [

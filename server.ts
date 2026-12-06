@@ -3,7 +3,15 @@ import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { DEFAULT_SIMULATION_PARAMS, INITIAL_RESEARCH_TASKS } from './src/data/adamaDefaults';
+import {
+  ADAMA_LATITUDE,
+  ADAMA_LONGITUDE,
+  ADAMA_TZ,
+  mapWmoCodeToCondition,
+} from './src/engine/astronomyAndWeather';
 import type {
+  LiveWeatherHourlyPoint,
+  LiveWeatherPayload,
   PythonBackendLibraries,
   PythonBackendStatus,
   ResearchTask,
@@ -33,6 +41,139 @@ let configuredPythonBackendUrl: string =
   initialEnvUrl || (process.env.NODE_ENV !== 'production' ? DEFAULT_DEV_PYTHON_URL : '');
 
 let savedTeamTasks: ResearchTask[] = [...INITIAL_RESEARCH_TASKS];
+
+// In-memory 10-minute TTL cache for Open-Meteo Adama weather
+const WEATHER_CACHE_TTL_MS = 10 * 60 * 1000;
+const weatherCache = new Map<string, { fetchedAtMs: number; payload: LiveWeatherPayload }>();
+
+async function fetchAdamaLiveWeather(lat: number, lon: number): Promise<LiveWeatherPayload> {
+  const cacheKey = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+  const cached = weatherCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAtMs < WEATHER_CACHE_TTL_MS && cached.payload.available) {
+    return cached.payload;
+  }
+
+  const fetchedAt = new Date().toISOString();
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+    `&current=temperature_2m,relative_humidity_2m,cloud_cover,precipitation,wind_speed_10m,wind_direction_10m,weather_code,visibility,shortwave_radiation` +
+    `&hourly=temperature_2m,relative_humidity_2m,cloud_cover,precipitation,wind_speed_10m,wind_direction_10m,weather_code,visibility,shortwave_radiation` +
+    `&wind_speed_unit=ms&forecast_days=3&timezone=${encodeURIComponent(ADAMA_TZ)}`;
+
+  try {
+    const resp = await fetch(url, { signal: AbortSignal.timeout(4500) });
+    if (!resp.ok) {
+      throw new Error(`Open-Meteo HTTP ${resp.status}`);
+    }
+    const raw = (await resp.json()) as {
+      current?: {
+        time?: string;
+        temperature_2m?: number;
+        relative_humidity_2m?: number;
+        cloud_cover?: number;
+        precipitation?: number;
+        wind_speed_10m?: number;
+        wind_direction_10m?: number;
+        weather_code?: number;
+        visibility?: number;
+        shortwave_radiation?: number;
+      };
+      hourly?: {
+        time?: string[];
+        temperature_2m?: number[];
+        relative_humidity_2m?: number[];
+        cloud_cover?: number[];
+        precipitation?: number[];
+        wind_speed_10m?: number[];
+        wind_direction_10m?: number[];
+        weather_code?: number[];
+        visibility?: number[];
+        shortwave_radiation?: number[];
+      };
+    };
+
+    const times = raw.hourly?.time ?? [];
+    const hourly: LiveWeatherHourlyPoint[] = times.map((timeIso, idx) => {
+      const hourMatch = /T(\d{2}):/.exec(timeIso);
+      const hourOfDay = hourMatch ? Number(hourMatch[1]) : idx % 24;
+      const windSpeedMs = Number(raw.hourly?.wind_speed_10m?.[idx] ?? 4.5);
+      const visibilityM = Number(raw.hourly?.visibility?.[idx] ?? 20000);
+      const visibilityKm = Math.round((visibilityM / 1000) * 10) / 10;
+      const weatherCode = Number(raw.hourly?.weather_code?.[idx] ?? 0);
+      return {
+        timeIso,
+        hourOfDay,
+        dayOffset: Math.floor(idx / 24),
+        temperatureC: Number(raw.hourly?.temperature_2m?.[idx] ?? 24),
+        relativeHumidityPct: Number(raw.hourly?.relative_humidity_2m?.[idx] ?? 45),
+        windSpeedMs,
+        windDirectionDeg: Number(raw.hourly?.wind_direction_10m?.[idx] ?? 115),
+        cloudCoverPct: Number(raw.hourly?.cloud_cover?.[idx] ?? 15),
+        rainfallMmPerHr: Number(raw.hourly?.precipitation?.[idx] ?? 0),
+        shortwaveRadiationWm2: Number(raw.hourly?.shortwave_radiation?.[idx] ?? 0),
+        visibilityKm,
+        weatherCode,
+        condition: mapWmoCodeToCondition(weatherCode, windSpeedMs, visibilityKm),
+      };
+    });
+
+    const curWind = Number(raw.current?.wind_speed_10m ?? hourly[0]?.windSpeedMs ?? 5);
+    const curVisKm = Math.round((Number(raw.current?.visibility ?? 20000) / 1000) * 10) / 10;
+    const curCode = Number(raw.current?.weather_code ?? hourly[0]?.weatherCode ?? 0);
+
+    const payload: LiveWeatherPayload = {
+      available: true,
+      source: 'Open-Meteo Meteorological Forecast & Analysis API',
+      locationName: 'Adama, Oromia, Ethiopia',
+      latitude: lat,
+      longitude: lon,
+      timezone: ADAMA_TZ,
+      fetchedAt,
+      observedAt: raw.current?.time ?? times[0] ?? null,
+      provenanceLabel: 'Live observed/analysis weather',
+      current: raw.current
+        ? {
+            temperatureC: Number(raw.current.temperature_2m ?? 24),
+            relativeHumidityPct: Number(raw.current.relative_humidity_2m ?? 45),
+            windSpeedMs: curWind,
+            windDirectionDeg: Number(raw.current.wind_direction_10m ?? 115),
+            cloudCoverPct: Number(raw.current.cloud_cover ?? 15),
+            rainfallMmPerHr: Number(raw.current.precipitation ?? 0),
+            shortwaveRadiationWm2: Number(raw.current.shortwave_radiation ?? 0),
+            visibilityKm: curVisKm,
+            weatherCode: curCode,
+            condition: mapWmoCodeToCondition(curCode, curWind, curVisKm),
+          }
+        : null,
+      hourly,
+    };
+
+    weatherCache.set(cacheKey, { fetchedAtMs: Date.now(), payload });
+    return payload;
+  } catch (err) {
+    if (cached && cached.payload.available) {
+      return {
+        ...cached.payload,
+        provenanceLabel: 'Forecast weather',
+        error: 'Serving cached forecast (live refresh timed out)',
+      };
+    }
+    return {
+      available: false,
+      source: 'Open-Meteo API (Unreachable)',
+      locationName: 'Adama, Oromia, Ethiopia',
+      latitude: lat,
+      longitude: lon,
+      timezone: ADAMA_TZ,
+      fetchedAt,
+      observedAt: null,
+      provenanceLabel: 'Synthetic scenario weather',
+      current: null,
+      hourly: [],
+      error: err instanceof Error ? err.message : 'Weather API offline',
+    };
+  }
+}
 
 async function probePythonBackend(targetUrl: string): Promise<PythonBackendStatus> {
   if (!targetUrl) {
@@ -275,6 +416,13 @@ async function startServer() {
         error: `Python pandapower backend at ${targetUrl} is disconnected or unreachable.`,
       });
     }
+  });
+
+  app.get('/api/weather/live', async (req, res) => {
+    const lat = Number(req.query.lat) || ADAMA_LATITUDE;
+    const lon = Number(req.query.lon) || ADAMA_LONGITUDE;
+    const payload = await fetchAdamaLiveWeather(lat, lon);
+    res.json(payload);
   });
 
   app.get('/api/team-progress', (_req, res) => {

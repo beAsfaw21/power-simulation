@@ -1,9 +1,15 @@
 import { ADAMA_ASSETS, SCENARIOS } from '../data/adamaDefaults';
 import {
+  addDaysToDateIso,
+  computeSolarGeometry,
+  computeWeatherForTime,
+} from './astronomyAndWeather';
+import {
   AssetHourAllocation,
   BuildingSector,
   DispatchStrategy,
   HourlySimulationStep,
+  LiveWeatherPayload,
   MicrogridAsset,
   ScenarioId,
   SimulationParams,
@@ -444,10 +450,12 @@ function allocateLoadsForHour(
 export function runMicrogridSimulation(
   params: SimulationParams,
   scenarioId: ScenarioId = 'A',
-  assets: MicrogridAsset[] = ADAMA_ASSETS
+  assets: MicrogridAsset[] = ADAMA_ASSETS,
+  liveWeather: LiveWeatherPayload | null = null
 ): SimulationResult {
   const buildingAssets = assets.filter((a) => a.type === 'building' && a.sector);
   const controlAsset = assets.find((a) => a.type === 'control_centre');
+  const baseDateIso = params.simulationDate ?? '2026-06-21';
 
   const usableCapKwh = Math.max(10, params.batteryCapacityKwh * (params.batteryHealthPct / 100));
   const minEnergyKwh = usableCapKwh * (params.minSocPct / 100);
@@ -463,19 +471,27 @@ export function runMicrogridSimulation(
 
   const horizon = params.durationHours;
   const hourlyPre = Array.from({ length: horizon }, (_, h) => {
-    const { irradianceWm2, solarElevationDeg } = computeIrradianceForHour(
-      h,
-      params.weatherProfile,
-      params.irradianceScale,
-      params.cloudCoverPct
-    );
-    const { pvKw, cellTempC } = computePvOutputKw(irradianceWm2, params);
+    const dayIndex = Math.floor(h / 24);
+    const hourOfDay = h % 24;
+    const stepDateIso = addDaysToDateIso(baseDateIso, dayIndex);
+    const secOfDay = hourOfDay * 3600 + 1800; // mid-hour physical representation
 
-    const windSpeedMs = computeWindSpeedForHour(
-      h,
-      params.weatherProfile,
-      params.windSpeedScale ?? 1.0
-    );
+    const solar = computeSolarGeometry(stepDateIso, secOfDay);
+    const weather = computeWeatherForTime(params, stepDateIso, secOfDay, liveWeather);
+
+    const irradianceWm2 = weather.solarIrradianceWm2;
+    const solarElevationDeg = Math.round(solar.elevationDeg * 10) / 10;
+
+    // Temperature-coupled PV output with dust soiling / rain cleaning factor
+    const pvCalc = computePvOutputKw(irradianceWm2, {
+      ...params,
+      ambientTempC: weather.temperatureC,
+    });
+    const dustFactor = weather.condition === 'dusty' ? 0.94 : weather.rainfallMmPerHr > 1 ? 0.99 : 0.98;
+    const pvKw = Math.round(pvCalc.pvKw * dustFactor * 100) / 100;
+    const cellTempC = pvCalc.cellTempC;
+
+    const windSpeedMs = weather.windSpeedMs;
     const { windKw, rotorRpm, windStatus } = computeWindOutputKw(windSpeedMs, params);
 
     // Deterministic synthetic AI forecast (~8-11% error band relative to actuals)
@@ -485,19 +501,26 @@ export function runMicrogridSimulation(
     const pvForecastKw = Math.max(0, Math.round(pvKw * forecastNoise * 100) / 100);
     const windForecastKw = Math.max(0, Math.round(windKw * windNoise * 100) / 100);
 
-    const hourOfDay = h % 24;
+    // Slight thermal cooling demand increase during heatwaves (> 31°C)
+    const heatCoolingMult = weather.temperatureC > 31 ? 1 + (weather.temperatureC - 31) * 0.015 : 1.0;
+
     const assetDemands = buildingAssets.map((asset) => {
       const sector = asset.sector!;
       const curveVal = SECTOR_CURVES[sector][hourOfDay];
-      const peakKw = getSectorPeakKw(sector, params, asset);
+      const peakKw = getSectorPeakKw(sector, params, asset) * heatCoolingMult;
       const demandKw = Math.round(peakKw * curveVal * 100) / 100;
       const floodIsolated = params.floodSeverityActive && asset.floodExposed;
       return { asset, demandKw, floodIsolated };
     });
 
+    // Public street lighting turns on progressively as solar elevation drops below +4°
+    const streetLightingLoadKw =
+      Math.round((params.streetLightingPeakKw ?? 8) * solar.streetlightDimFactor * 100) / 100;
+
     const totalBuildingDemand = assetDemands.reduce((s, d) => s + d.demandKw, 0);
     const controlLoad = controlAsset ? controlAsset.basePeakLoadKw : 4;
-    const totalDemandKw = Math.round((totalBuildingDemand + controlLoad) * 100) / 100;
+    const totalDemandKw =
+      Math.round((totalBuildingDemand + controlLoad + streetLightingLoadKw) * 100) / 100;
     const forecastDemandKw = Math.round(totalDemandKw * (1 + Math.cos(h * 0.85) * 0.06) * 100) / 100;
 
     const gridOnline = isGridAvailableAtHour(h, params);
@@ -505,10 +528,14 @@ export function runMicrogridSimulation(
     return {
       h,
       hourOfDay,
-      dayNumber: Math.floor(h / 24) + 1,
+      dayNumber: dayIndex + 1,
       irradianceWm2,
       forecastIrradianceWm2,
       solarElevationDeg,
+      solarAzimuthDeg: solar.azimuthDeg,
+      sunriseFormatted: solar.sunriseFormatted,
+      sunsetFormatted: solar.sunsetFormatted,
+      weather,
       cellTempC,
       pvKw,
       pvForecastKw,
@@ -518,6 +545,7 @@ export function runMicrogridSimulation(
       windRotorRpm: rotorRpm,
       windStatus,
       assetDemands,
+      streetLightingLoadKw,
       totalDemandKw,
       forecastDemandKw,
       controlLoad,
@@ -709,7 +737,19 @@ export function runMicrogridSimulation(
 
     const totalSuppliedInclControl = renewToLoadsKw + batteryToLoadsKw + gridToLoadsKw;
     const controlSupplied = Math.min(pre.controlLoad, totalSuppliedInclControl);
-    const availableForBuildings = Math.max(0, totalSuppliedInclControl - controlSupplied);
+    const remainingAfterControl = Math.max(0, totalSuppliedInclControl - controlSupplied);
+    // Reserve Priority 1 + lifeline building capacity before public street lighting during extreme deficits
+    const buildingDemandActive = pre.assetDemands.reduce(
+      (s, d) => s + (d.floodIsolated ? 0 : d.demandKw),
+      0
+    );
+    const streetLightSupplied =
+      remainingAfterControl > buildingDemandActive
+        ? Math.min(pre.streetLightingLoadKw, remainingAfterControl - buildingDemandActive)
+        : pre.gridOnline
+        ? pre.streetLightingLoadKw
+        : Math.min(pre.streetLightingLoadKw, remainingAfterControl * 0.06);
+    const availableForBuildings = Math.max(0, remainingAfterControl - streetLightSupplied);
 
     const allocations = allocateLoadsForHour(
       pre.assetDemands,
@@ -727,7 +767,7 @@ export function runMicrogridSimulation(
     const p3ServedKw = allocations.filter((a) => a.priority === 3).reduce((s, a) => s + a.allocatedKw, 0);
 
     const totalBuildingServed = p1ServedKw + p2ServedKw + p3ServedKw;
-    const totalServedKw = Math.round((totalBuildingServed + controlSupplied) * 100) / 100;
+    const totalServedKw = Math.round((totalBuildingServed + controlSupplied + streetLightSupplied) * 100) / 100;
     const totalUnservedKw = Math.max(0, Math.round((pre.totalDemandKw - totalServedKw) * 100) / 100);
 
     const txPowerKva = Math.abs(gridToLoadsKw + gridToBatteryKw - gridExportKw) * 1.05;
@@ -770,6 +810,7 @@ export function runMicrogridSimulation(
       dayNumber: pre.dayNumber,
       label: horizon > 24 ? `D${pre.dayNumber} ${String(pre.hourOfDay).padStart(2, '0')}:00` : `${String(pre.hourOfDay).padStart(2, '0')}:00`,
       solarElevationDeg: pre.solarElevationDeg,
+      solarAzimuthDeg: pre.solarAzimuthDeg,
       irradianceWm2: pre.irradianceWm2,
       forecastIrradianceWm2: pre.forecastIrradianceWm2,
       cellTempC: pre.cellTempC,
@@ -777,6 +818,17 @@ export function runMicrogridSimulation(
       pvGenerationKw: Math.round((pvToLoadsKw + pvToBatteryKw + pvExportKw) * 100) / 100,
       pvForecastKw: pre.pvForecastKw,
       pvCurtailmentKw: Math.round(pvCurtailmentKw * 100) / 100,
+      weatherCondition: pre.weather.condition,
+      airTempC: pre.weather.temperatureC,
+      relativeHumidityPct: pre.weather.relativeHumidityPct,
+      windDirectionDeg: pre.weather.windDirectionDeg,
+      cloudCoverPct: pre.weather.cloudCoverPct,
+      rainfallMmPerHr: pre.weather.rainfallMmPerHr,
+      visibilityKm: pre.weather.visibilityKm,
+      streetLightingLoadKw: pre.streetLightingLoadKw,
+      sunriseFormatted: pre.sunriseFormatted,
+      sunsetFormatted: pre.sunsetFormatted,
+      weatherProvenance: pre.weather.provenanceLabel,
       windSpeedMs: pre.windSpeedMs,
       windRotorRpm: pre.windRotorRpm,
       windPotentialKw: pre.windKw,
@@ -826,6 +878,9 @@ export function runMicrogridSimulation(
     isPrototypeModel: true,
     scenarioId,
     strategy: params.strategy,
+    simulationDate: baseDateIso,
+    weatherCondition: params.weatherCondition ?? 'automatic',
+    weatherOperatingMode: params.weatherOperatingMode ?? 'scenario',
     steps,
     summary,
   };

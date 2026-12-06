@@ -18,12 +18,21 @@ export function downloadTextFile(filename: string, content: string, mimeType: st
   URL.revokeObjectURL(url);
 }
 
-export function exportSimulationCsv(result: SimulationResult): void {
+export function exportSimulationCsv(
+  result: SimulationResult,
+  meta?: { simulationDate?: string; weatherMode?: string; weatherCondition?: string; simulationSpeed?: number }
+): void {
   const headers = [
     'HourIndex',
     'Label',
     'Day',
     'HourOfDay',
+    'WeatherCondition',
+    'AirTemp_C',
+    'RelativeHumidity_Pct',
+    'CloudCover_Pct',
+    'Rainfall_mm_h',
+    'Visibility_km',
     'Irradiance_Wm2',
     'ForecastIrradiance_Wm2',
     'CellTemp_C',
@@ -31,6 +40,7 @@ export function exportSimulationCsv(result: SimulationResult): void {
     'PVForecast_kW',
     'PVCurtailment_kW',
     'WindSpeed_ms',
+    'WindDirection_deg',
     'WindRotor_RPM',
     'WindGeneration_kW',
     'BatteryPower_kW',
@@ -38,6 +48,7 @@ export function exportSimulationCsv(result: SimulationResult): void {
     'GridConnected',
     'GridImport_kW',
     'GridExport_kW',
+    'StreetLighting_kW',
     'TotalDemand_kW',
     'TotalServed_kW',
     'TotalUnserved_kW',
@@ -58,6 +69,12 @@ export function exportSimulationCsv(result: SimulationResult): void {
       `"${s.label}"`,
       s.dayNumber,
       s.hourOfDay,
+      `"${s.weatherCondition ?? ''}"`,
+      s.airTempC ?? '',
+      s.relativeHumidityPct ?? '',
+      s.cloudCoverPct ?? '',
+      s.rainfallMmPerHr ?? 0,
+      s.visibilityKm ?? '',
       s.irradianceWm2,
       s.forecastIrradianceWm2,
       s.cellTempC,
@@ -65,6 +82,7 @@ export function exportSimulationCsv(result: SimulationResult): void {
       s.pvForecastKw,
       s.pvCurtailmentKw,
       s.windSpeedMs,
+      s.windDirectionDeg ?? '',
       s.windRotorRpm,
       s.windGenerationKw,
       s.batteryPowerKw,
@@ -72,6 +90,7 @@ export function exportSimulationCsv(result: SimulationResult): void {
       s.gridConnected,
       s.gridImportKw,
       s.gridExportKw,
+      s.streetLightingLoadKw ?? 0,
       s.totalDemandKw,
       s.totalServedKw,
       s.totalUnservedKw,
@@ -87,9 +106,13 @@ export function exportSimulationCsv(result: SimulationResult): void {
     ].join(',')
   );
 
-  const metaComment = `# Engine: ${result.engineLabel} | Scenario: ${result.scenarioId} | Strategy: ${result.strategy} | Note: Prototype simulation output (not field measurement)\n`;
+  const simDate = meta?.simulationDate ?? result.simulationDate ?? '2026-06-21';
+  const wxMode = meta?.weatherMode ?? result.weatherOperatingMode ?? 'scenario';
+  const wxCond = meta?.weatherCondition ?? result.weatherCondition ?? 'automatic';
+  const simSpeed = meta?.simulationSpeed ?? result.simulationSpeed ?? 1;
+  const metaComment = `# Engine: ${result.engineLabel} | Date: ${simDate} (Africa/Addis_Ababa) | WeatherMode: ${wxMode} (${wxCond}) | Speed: ${simSpeed}x | Scenario: ${result.scenarioId} | Strategy: ${result.strategy} | Note: Simulated microgrid outputs (not field measurement)\n`;
   downloadTextFile(
-    `adama_microgrid_sim_SCN-${result.scenarioId}.csv`,
+    `adama_microgrid_sim_SCN-${result.scenarioId}_${simDate}.csv`,
     metaComment + [headers.join(','), ...rows].join('\n'),
     'text/csv;charset=utf-8'
   );
@@ -143,10 +166,18 @@ export function exportScenarioComparisonCsv(
   );
 }
 
-export function exportParametersJson(params: SimulationParams, scenarioId: string): void {
+export function exportParametersJson(
+  params: SimulationParams,
+  scenarioId: string,
+  extraMeta?: { simulationDate?: string; simulationSpeed?: number; weatherSource?: string }
+): void {
   const payload = {
     exportedAt: new Date().toISOString(),
     project: 'Adama Disaster-Resilient Neighborhood Community Microgrid',
+    timezone: 'Africa/Addis_Ababa',
+    simulationDate: extraMeta?.simulationDate ?? params.simulationDate ?? '2026-06-21',
+    simulationSpeedX: extraMeta?.simulationSpeed ?? 1,
+    weatherSource: extraMeta?.weatherSource ?? params.weatherOperatingMode ?? 'scenario',
     activeScenario: scenarioId,
     scientificDisclaimer: 'User-defined & synthetic configuration parameters for prototype simulation.',
     parameters: params,

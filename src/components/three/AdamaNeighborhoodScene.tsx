@@ -6,6 +6,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { DEFAULT_SIMULATION_PARAMS } from '../../data/adamaDefaults';
+import { computeSolarGeometry, computeWeatherForTime } from '../../engine/astronomyAndWeather';
 import { getConnectedAssetIds } from '../../engine/networkTopology';
 import {
   DistributionTraceResult,
@@ -16,8 +17,10 @@ import {
 import {
   HourlySimulationStep,
   ImportedGeoFeature,
+  InstantWeatherState,
   MicrogridAsset,
   SimulationParams,
+  SolarGeometry,
 } from '../../types/microgrid';
 import { AdamaEnvironment } from './AdamaEnvironment';
 import { Asset3DModel, LAYER_CLASS_COLORS } from './AdamaStructures';
@@ -33,6 +36,7 @@ import {
   EnergyFlowParticles,
   FLOW_COLORS,
 } from './EnergyFlowParticles';
+import { WeatherEffects3D } from './WeatherEffects3D';
 
 class WebGLErrorBoundary extends Component<
   { children: React.ReactNode },
@@ -119,15 +123,41 @@ const _right = new THREE.Vector3();
 const _move = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 
+const _sunColor = new THREE.Color();
+const _twilightColor = new THREE.Color('#FB923C');
+const _noonColor = new THREE.Color('#FFF7ED');
+const _moonColor = new THREE.Color('#94A3B8');
+const _fogDay = new THREE.Color('#C9D6DF');
+const _fogTwilight = new THREE.Color('#B77C5B');
+const _fogNight = new THREE.Color('#070B16');
+const _fogRain = new THREE.Color('#64748B');
+const _fogDust = new THREE.Color('#B9986E');
+const _fogMist = new THREE.Color('#9CAAB8');
+const _fogFinal = new THREE.Color();
+
 const SceneEnvironmentAndRig: React.FC<{
   step: HourlySimulationStep;
+  solar: SolarGeometry;
+  weather: InstantWeatherState;
   cloudCoverPct: number;
   isSoftwareGl: boolean;
   cameraMode: CameraModeId;
   modeVersion: number;
   isPlaying: boolean;
   darkBackdrop: boolean;
-}> = ({ step, cloudCoverPct, isSoftwareGl, cameraMode, modeVersion, isPlaying, darkBackdrop }) => {
+  lightningFlash: number;
+}> = ({
+  step,
+  solar,
+  weather,
+  cloudCoverPct,
+  isSoftwareGl,
+  cameraMode,
+  modeVersion,
+  isPlaying,
+  darkBackdrop,
+  lightningFlash,
+}) => {
   const { gl, scene, camera, invalidate } = useThree();
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const transitioningRef = useRef(false);
@@ -147,7 +177,7 @@ const SceneEnvironmentAndRig: React.FC<{
     };
   }, [gl, scene]);
 
-  // Procedural Sky Dome for daylight Ethiopian Rift-Valley sky
+  // Procedural Sky Dome for Ethiopian Rift-Valley sky across sunrise, noon, sunset & twilight
   const skyObj = useMemo(() => {
     const s = new Sky();
     s.scale.setScalar(4500);
@@ -166,18 +196,21 @@ const SceneEnvironmentAndRig: React.FC<{
     };
   }, [skyObj]);
 
-  const hour = step.hourOfDay;
-  const isDay = hour >= 6 && hour <= 18;
-  const sunPhase = isDay ? ((hour - 6) / 12) * Math.PI : Math.PI / 2;
-  const sunX = -Math.cos(sunPhase) * 145;
-  const sunY = isDay ? Math.max(14, Math.sin(sunPhase) * 135) : 35;
-  const sunZ = 62;
+  const sunPos = solar.sunVector;
+  const effectiveCloud = Math.max(cloudCoverPct, weather.cloudCoverPct);
+  const isStorm = weather.condition === 'thunderstorm' || weather.condition === 'heavy_rain';
+  const showSkyDome = !darkBackdrop && solar.elevationDeg > -4.5 && !isStorm;
 
   useEffect(() => {
     const u = skyObj.material.uniforms;
-    u['sunPosition'].value.set(sunX, sunY, sunZ);
-    u['turbidity'].value = 3.5 + (cloudCoverPct / 100) * 6.5;
-  }, [skyObj, sunX, sunY, sunZ, cloudCoverPct]);
+    // Keep sun direction slightly above numerical horizon in Sky shader while elevation ramps -4.5..+85
+    u['sunPosition'].value.set(sunPos[0], Math.max(-12, sunPos[1]), sunPos[2]);
+    u['turbidity'].value = 3.2 + (effectiveCloud / 100) * 7.5 + (weather.dustAod ?? 0.08) * 14;
+    u['rayleigh'].value = 1.15 + solar.twilightFactor * 1.9;
+    u['mieCoefficient'].value = weather.condition === 'fog' || weather.condition === 'dusty' ? 0.025 : 0.005;
+    // Attenuate environment IBL smoothly from day to night
+    scene.environmentIntensity = 0.24 + solar.daylightFactor * 0.56 + lightningFlash * 0.25;
+  }, [skyObj, sunPos, effectiveCloud, weather.dustAod, weather.condition, solar.twilightFactor, solar.daylightFactor, scene, lightningFlash]);
 
   // WASD / Arrow movement in Street Walk mode
   useEffect(() => {
@@ -277,32 +310,76 @@ const SceneEnvironmentAndRig: React.FC<{
     }
   });
 
-  const cloudDim = 1 - (cloudCoverPct / 100) * 0.42;
-  const sunIntensity = isDay ? (1.1 + Math.sin(sunPhase) * 1.45) * cloudDim : 0.36;
-  const nightSky = '#080D18';
-  const dayFogColor = cloudCoverPct > 55 ? '#94A3B8' : hour < 8 || hour > 16 ? '#C9B8A3' : '#C9D6DF';
+  // Smooth atmospheric lighting & shadow positioning
+  const cloudDim = 1 - (effectiveCloud / 100) * 0.58;
+  const elevFactor = Math.max(0, Math.sin(Math.max(0, solar.elevationDeg) * (Math.PI / 180)));
+  const dayLightPower = solar.daylightFactor * (0.85 + elevFactor * 1.75) * cloudDim;
+  const nightMoonPower = (1 - solar.daylightFactor) * (0.34 - (effectiveCloud / 100) * 0.14);
+  const mainLightIntensity = Math.max(0.24, dayLightPower + nightMoonPower + lightningFlash * 1.6);
+
+  const mainLightPos: [number, number, number] =
+    solar.elevationDeg > 1.5
+      ? [sunPos[0], Math.max(14, sunPos[1]), sunPos[2]]
+      : [solar.moonVector[0], Math.max(28, solar.moonVector[1]), solar.moonVector[2]];
+
+  if (lightningFlash > 0.25) {
+    _sunColor.set('#E0F2FE');
+  } else if (solar.elevationDeg <= 1.5) {
+    _sunColor.copy(_moonColor);
+  } else {
+    _sunColor.copy(_noonColor).lerp(_twilightColor, solar.twilightFactor * 0.88);
+  }
+  const mainLightColorHex = `#${_sunColor.getHexString()}`;
+
+  // Atmospheric background & fog depth coupled to time of day + visibilityKm
+  _fogFinal.copy(_fogNight).lerp(_fogDay, solar.daylightFactor);
+  if (solar.twilightFactor > 0.05) {
+    _fogFinal.lerp(_fogTwilight, solar.twilightFactor * 0.55);
+  }
+  if (weather.condition === 'dusty') {
+    _fogFinal.lerp(_fogDust, 0.55 * Math.max(0.25, solar.daylightFactor));
+  } else if (weather.condition === 'fog') {
+    _fogFinal.lerp(_fogMist, 0.72 * Math.max(0.2, solar.daylightFactor));
+  } else if (isStorm || weather.condition === 'light_rain' || weather.condition === 'overcast') {
+    _fogFinal.lerp(_fogRain, 0.68 * Math.max(0.22, solar.daylightFactor));
+  }
+  const fogHex = `#${_fogFinal.getHexString()}`;
+
+  // Visibility-coupled fog distance (fog 0.85 km -> tight depth; clear 24 km -> 760m)
+  const visRatio = Math.max(0.04, Math.min(1, weather.visibilityKm / 20));
+  const fogNear = Math.round(28 + visRatio * 290);
+  const fogFar = Math.round(160 + visRatio * 600);
+
+  const hemiSky =
+    solar.daylightFactor > 0.35
+      ? weather.condition === 'thunderstorm'
+        ? '#64748B'
+        : solar.twilightFactor > 0.3
+        ? '#FDBA74'
+        : '#BAE6FD'
+      : '#334155';
+  const hemiIntensity =
+    0.26 + solar.daylightFactor * (0.48 - (effectiveCloud / 100) * 0.16) + lightningFlash * 0.55;
 
   return (
     <>
-      {isDay && !darkBackdrop ? (
+      {showSkyDome ? (
         <>
           <primitive object={skyObj} />
-          <fog attach="fog" args={[dayFogColor, 320, 740]} />
+          <fog attach="fog" args={[fogHex, fogNear, fogFar]} />
         </>
       ) : (
         <>
-          <color attach="background" args={[nightSky]} />
-          <fog attach="fog" args={[nightSky, 300, 700]} />
+          <color attach="background" args={[lightningFlash > 0.3 ? '#334155' : fogHex]} />
+          <fog attach="fog" args={[fogHex, fogNear, fogFar]} />
         </>
       )}
 
-      <hemisphereLight
-        args={[isDay ? '#BAE6FD' : '#334155', '#5C4A38', isDay ? 0.64 : 0.38]}
-      />
+      <hemisphereLight args={[hemiSky, '#5C4A38', hemiIntensity]} />
       <directionalLight
-        position={[sunX, sunY, sunZ]}
-        intensity={sunIntensity}
-        color={isDay ? (hour < 8 || hour > 16 ? '#FDBA74' : '#FFF7ED') : '#94A3B8'}
+        position={mainLightPos}
+        intensity={mainLightIntensity}
+        color={mainLightColorHex}
         castShadow={!isSoftwareGl}
         shadow-mapSize={isSoftwareGl ? [512, 512] : [2048, 2048]}
         shadow-camera-left={-165}
@@ -312,7 +389,11 @@ const SceneEnvironmentAndRig: React.FC<{
         shadow-camera-far={440}
         shadow-bias={-0.0004}
       />
-      <directionalLight position={[110, 48, -95]} intensity={0.28} color="#93C5FD" />
+      <directionalLight
+        position={[110, 48, -95]}
+        intensity={0.18 + solar.daylightFactor * 0.14}
+        color="#93C5FD"
+      />
 
       <OrbitControls
         ref={controlsRef}
@@ -413,6 +494,8 @@ const MeasureDistanceOverlay: React.FC<{
 interface AdamaNeighborhoodSceneProps {
   assets: MicrogridAsset[];
   step: HourlySimulationStep;
+  solar?: SolarGeometry;
+  weather?: InstantWeatherState;
   allSteps?: HourlySimulationStep[];
   params?: SimulationParams;
   onUpdateParams?: (patch: Partial<SimulationParams>) => void;
@@ -429,6 +512,8 @@ interface AdamaNeighborhoodSceneProps {
 export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
   assets,
   step,
+  solar: solarProp,
+  weather: weatherProp,
   allSteps = [step],
   params = DEFAULT_SIMULATION_PARAMS,
   onUpdateParams,
@@ -454,9 +539,24 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
   const [measureMode, setMeasureMode] = useState(false);
   const [measurePoints, setMeasurePoints] = useState<[number, number, number][]>([]);
   const [contextLost, setContextLost] = useState(false);
+  const [lightningFlash, setLightningFlash] = useState(0);
+
+  const solar = useMemo(
+    () =>
+      solarProp ??
+      computeSolarGeometry(params.simulationDate ?? '2026-06-21', step.hourOfDay * 3600),
+    [solarProp, params.simulationDate, step.hourOfDay]
+  );
+
+  const weather = useMemo(
+    () =>
+      weatherProp ??
+      computeWeatherForTime(params, params.simulationDate ?? '2026-06-21', step.hourOfDay * 3600),
+    [weatherProp, params, step.hourOfDay]
+  );
 
   const topologyMode = params.distributionTopology ?? 'radial';
-  const isNight = step.hourOfDay < 6 || step.hourOfDay > 18;
+  const isNight = solar.isNight;
   const undergroundView = cameraMode === 'underground';
 
   const distributionGraph = useMemo(
@@ -574,12 +674,25 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
         >
           <SceneEnvironmentAndRig
             step={step}
+            solar={solar}
+            weather={weather}
             cloudCoverPct={cloudCoverPct}
             isSoftwareGl={isSoftwareGl}
             cameraMode={cameraMode}
             modeVersion={modeVersion}
             isPlaying={isPlaying}
             darkBackdrop={!showTerrain || undergroundView}
+            lightningFlash={lightningFlash}
+          />
+
+          <WeatherEffects3D
+            solar={solar}
+            weather={weather}
+            isPlaying={isPlaying}
+            speedMult={speedMult}
+            isSoftwareGl={isSoftwareGl}
+            visible={!undergroundView}
+            onLightningFlash={setLightningFlash}
           />
 
           <group onClick={handleSceneMeasureClick}>
@@ -588,6 +701,10 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
               importedFeatures={importedFeatures}
               showActualGisLayer={showActualGisLayer}
               isNight={isNight}
+              lightDimFactor={solar.streetlightDimFactor}
+              windSpeedMs={weather.windSpeedMs}
+              windDirectionDeg={weather.windDirectionDeg}
+              rainfallMmPerHr={weather.rainfallMmPerHr}
               gridOnline={step.gridConnected}
               streetLightsPowered={step.totalServedKw > 10}
               isPlaying={isPlaying}
@@ -604,6 +721,7 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
               }}
               gridOnline={step.gridConnected}
               isNight={isNight}
+              lightDimFactor={solar.streetlightDimFactor}
               visible={showBuildings && !undergroundView}
             />
 
@@ -664,6 +782,7 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
                   showProvenanceRings={showProvenanceRings}
                   showBuildings={showBuildings}
                   isNight={isNight}
+                  lightDimFactor={solar.streetlightDimFactor}
                   isPlaying={isPlaying}
                   speedMult={speedMult}
                   onSelect={(id) => {

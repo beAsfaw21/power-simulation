@@ -29,6 +29,10 @@ interface AdamaEnvironmentProps {
   importedFeatures: ImportedGeoFeature[];
   showActualGisLayer: boolean;
   isNight: boolean;
+  lightDimFactor?: number;
+  windSpeedMs?: number;
+  windDirectionDeg?: number;
+  rainfallMmPerHr?: number;
   gridOnline: boolean;
   streetLightsPowered: boolean;
   isPlaying: boolean;
@@ -43,6 +47,10 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
   importedFeatures,
   showActualGisLayer,
   isNight,
+  lightDimFactor,
+  windSpeedMs = 5,
+  windDirectionDeg = 115,
+  rainfallMmPerHr = 0,
   gridOnline,
   streetLightsPowered,
   isPlaying,
@@ -104,6 +112,21 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
     lateriteMat.depthWrite = !undergroundView;
     lateriteMat.needsUpdate = true;
   }, [lateriteMat, undergroundView]);
+
+  // Wet road surface sheen when rain is active
+  useEffect(() => {
+    const wetness = Math.min(1, rainfallMmPerHr / 14);
+    const asphaltRough = 0.88 - wetness * 0.64; // drops down to 0.24 wet reflective sheen
+    const cobbleRough = 0.9 - wetness * 0.56;
+    [asphaltMainEW, asphaltMainNS, asphaltRing].forEach((m) => {
+      m.roughness = asphaltRough;
+      m.metalness = wetness * 0.28;
+    });
+    [cobbleEW, cobbleNS, cobbleLane].forEach((m) => {
+      m.roughness = cobbleRough;
+      m.metalness = wetness * 0.2;
+    });
+  }, [rainfallMmPerHr, asphaltMainEW, asphaltMainNS, asphaltRing, cobbleEW, cobbleNS, cobbleLane]);
 
   useEffect(() => {
     return () => {
@@ -249,16 +272,35 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
   const mgPoleRef = useRef<THREE.InstancedMesh>(null);
   const mgArmRef = useRef<THREE.InstancedMesh>(null);
   const mgHeadRef = useRef<THREE.InstancedMesh>(null);
+  const mgPoolRef = useRef<THREE.InstancedMesh>(null);
   const convPoleRef = useRef<THREE.InstancedMesh>(null);
   const convArmRef = useRef<THREE.InstancedMesh>(null);
   const convHeadRef = useRef<THREE.InstancedMesh>(null);
+  const convPoolRef = useRef<THREE.InstancedMesh>(null);
+
+  const puddleCoords = useMemo<[number, number, number, number][]>(
+    () => [
+      [-58, 3.2, 4.6, 2.2],
+      [-22, -2.9, 5.2, 2.4],
+      [26, 2.6, 5.8, 2.5],
+      [78, -2.5, 6.2, 2.6],
+      [-2.8, 42, 3.0, 5.4],
+      [2.6, -42, 3.1, 5.2],
+      [54, -47, 5.5, 2.4],
+      [-48, 47.5, 4.8, 2.2],
+      [102, 16, 4.2, 7.0],
+      [102, -36, 4.4, 7.6],
+    ],
+    []
+  );
 
   useEffect(() => {
     const populateLights = (
       coords: [number, number, number][],
       pole: THREE.InstancedMesh | null,
       arm: THREE.InstancedMesh | null,
-      head: THREE.InstancedMesh | null
+      head: THREE.InstancedMesh | null,
+      pool: THREE.InstancedMesh | null
     ) => {
       if (!pole || !arm || !head) return;
       coords.forEach(([lx, lz, rotY], i) => {
@@ -277,14 +319,23 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
         _dummy.position.set(lx + armOffX * 1.7, 5.95, lz + armOffZ * 1.7);
         _dummy.updateMatrix();
         head.setMatrixAt(i, _dummy.matrix);
+
+        if (pool) {
+          _dummy.rotation.set(-Math.PI / 2, 0, 0);
+          _dummy.position.set(lx + armOffX * 2.1, 0.095, lz + armOffZ * 2.1);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          pool.setMatrixAt(i, _dummy.matrix);
+        }
       });
       pole.instanceMatrix.needsUpdate = true;
       arm.instanceMatrix.needsUpdate = true;
       head.instanceMatrix.needsUpdate = true;
+      if (pool) pool.instanceMatrix.needsUpdate = true;
     };
 
-    populateLights(microgridLightCoords, mgPoleRef.current, mgArmRef.current, mgHeadRef.current);
-    populateLights(conventionalLightCoords, convPoleRef.current, convArmRef.current, convHeadRef.current);
+    populateLights(microgridLightCoords, mgPoleRef.current, mgArmRef.current, mgHeadRef.current, mgPoolRef.current);
+    populateLights(conventionalLightCoords, convPoleRef.current, convArmRef.current, convHeadRef.current, convPoolRef.current);
   }, [microgridLightCoords, conventionalLightCoords]);
 
   // 3. Distant Outer-Kebele Neighborhood Context (outside the 400m x 340m active urban area)
@@ -471,15 +522,64 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
     }
   };
 
+  const updateWindVegetation = (t: number) => {
+    if (!canopyLowerRef.current || !canopyTopRef.current) return;
+    const windStrength = Math.min(1.8, windSpeedMs / 10);
+    if (windStrength < 0.05) return;
+    const wRad = (windDirectionDeg * Math.PI) / 180;
+    const dirX = -Math.sin(wRad);
+    const dirZ = Math.cos(wRad);
+
+    treeCoords.forEach(([tx, , tz], i) => {
+      const ty = terrainHeightAt(tx, tz);
+      const s = 0.88 + ((i * 17) % 11) * 0.04;
+      const sway = (Math.sin(t * (1.8 + windStrength * 1.4) + i * 0.73) * 0.16 + 0.12) * windStrength;
+      _dummy.rotation.set(dirZ * sway * 0.25, (i * 1.1) % Math.PI, -dirX * sway * 0.25);
+      _dummy.position.set(tx + dirX * sway * 0.55, ty + 3.45 * s, tz + dirZ * sway * 0.55);
+      _dummy.scale.set(1.55 * s, 0.58 * s, 1.45 * s);
+      _dummy.updateMatrix();
+      canopyLowerRef.current!.setMatrixAt(i, _dummy.matrix);
+
+      _dummy.position.set(tx + 0.35 * s + dirX * sway * 0.82, ty + 4.05 * s, tz - 0.25 * s + dirZ * sway * 0.82);
+      _dummy.scale.set(1.12 * s, 0.46 * s, 1.06 * s);
+      _dummy.updateMatrix();
+      canopyTopRef.current!.setMatrixAt(i, _dummy.matrix);
+    });
+    canopyLowerRef.current.instanceMatrix.needsUpdate = true;
+    canopyTopRef.current.instanceMatrix.needsUpdate = true;
+
+    if (shrubRef.current) {
+      shrubCoords.forEach(([sx, sz], i) => {
+        const sy = terrainHeightAt(sx, sz);
+        const sc = 0.8 + (i % 4) * 0.16;
+        const sway = Math.sin(t * 2.4 + i * 0.9) * 0.06 * windStrength;
+        _dummy.rotation.set(dirZ * sway, i * 0.8, -dirX * sway);
+        _dummy.position.set(sx + dirX * sway * 0.4, sy + 0.44 * sc, sz + dirZ * sway * 0.4);
+        _dummy.scale.set(sc * 1.28, sc * 0.85, sc);
+        _dummy.updateMatrix();
+        shrubRef.current!.setMatrixAt(i, _dummy.matrix);
+      });
+      shrubRef.current.instanceMatrix.needsUpdate = true;
+    }
+  };
+
   useEffect(() => {
     updateActors(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const windTimeRef = useRef(0);
+
   useFrame((_, delta) => {
-    if (!isPlaying) return;
-    animTimeRef.current += Math.min(delta, 0.05) * Math.min(speedMult, 2.5);
-    updateActors(animTimeRef.current);
+    const dt = Math.min(delta, 0.05);
+    if (isPlaying) {
+      animTimeRef.current += dt * Math.min(speedMult, 2.5);
+      updateActors(animTimeRef.current);
+    }
+    if (windSpeedMs > 1.5) {
+      windTimeRef.current += dt * (isPlaying ? Math.min(2.2, 0.8 + speedMult * 0.05) : 0.7);
+      updateWindVegetation(windTimeRef.current);
+    }
   });
 
   return (
@@ -749,6 +849,37 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
         ))}
       </group>
 
+      {/* Rain Puddles along Urban Arterials & Drainage Shoulders */}
+      {rainfallMmPerHr > 0.4 && showTerrain && !undergroundView && (
+        <group>
+          {puddleCoords.map(([px, pz, sx, sz], pi) => (
+            <mesh
+              key={`puddle_${pi}`}
+              position={[px, 0.088, pz]}
+              rotation={[-Math.PI / 2, 0, pi * 0.4]}
+              scale={[sx * 0.5, sz * 0.5, 1]}
+            >
+              <circleGeometry args={[1, 14]} />
+              <meshStandardMaterial
+                color="#1E3A5F"
+                roughness={0.08}
+                metalness={0.65}
+                transparent
+                opacity={Math.min(0.68, 0.25 + (rainfallMmPerHr / 24) * 0.42)}
+              />
+            </mesh>
+          ))}
+        </group>
+      )}
+
+      {/* Rising Channel Water during Heavy Rain + Full Scenario G Flood Sheet */}
+      {rainfallMmPerHr >= 10 && !floodActive && showTerrain && !undergroundView && (
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[SITE_DIMENSIONS.drainageChannelX, -0.08, 0]}>
+          <planeGeometry args={[5.8, 224]} />
+          <meshStandardMaterial color="#0369A1" roughness={0.12} metalness={0.45} transparent opacity={0.65} />
+        </mesh>
+      )}
+
       {/* Scenario G: Floodwater Inundation Sheet over Eastern Drainage Corridor */}
       {floodActive && (
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[88, 0.34, -20]}>
@@ -822,42 +953,79 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
 
       {/* Instanced Streetlights: Microgrid Core vs. Conventional City Streets */}
       <group visible={showTerrain && !undergroundView}>
-        <instancedMesh ref={mgPoleRef} args={[undefined, undefined, microgridLightCoords.length]} castShadow frustumCulled={false}>
-          <cylinderGeometry args={[0.075, 0.115, 6.2, 8]} />
-          <meshStandardMaterial color="#64748B" metalness={0.65} roughness={0.35} />
-        </instancedMesh>
-        <instancedMesh ref={mgArmRef} args={[undefined, undefined, microgridLightCoords.length]} frustumCulled={false}>
-          <boxGeometry args={[0.08, 0.08, 1.4]} />
-          <meshStandardMaterial color="#94A3B8" metalness={0.7} roughness={0.3} />
-        </instancedMesh>
-        <instancedMesh ref={mgHeadRef} args={[undefined, undefined, microgridLightCoords.length]} frustumCulled={false}>
-          <boxGeometry args={[0.34, 0.12, 0.48]} />
-          <meshStandardMaterial
-            color={isNight && streetLightsPowered ? '#FEF08A' : '#CBD5E1'}
-            emissive={isNight && streetLightsPowered ? '#FBBF24' : '#000000'}
-            emissiveIntensity={isNight && streetLightsPowered ? 1.85 : 0}
-            roughness={0.3}
-          />
-        </instancedMesh>
+        {(() => {
+          const effDim = lightDimFactor ?? (isNight ? 1 : 0);
+          const mgOn = effDim > 0.05 && streetLightsPowered;
+          const convOn = effDim > 0.05 && gridOnline;
+          return (
+            <>
+              <instancedMesh ref={mgPoleRef} args={[undefined, undefined, microgridLightCoords.length]} castShadow frustumCulled={false}>
+                <cylinderGeometry args={[0.075, 0.115, 6.2, 8]} />
+                <meshStandardMaterial color="#64748B" metalness={0.65} roughness={0.35} />
+              </instancedMesh>
+              <instancedMesh ref={mgArmRef} args={[undefined, undefined, microgridLightCoords.length]} frustumCulled={false}>
+                <boxGeometry args={[0.08, 0.08, 1.4]} />
+                <meshStandardMaterial color="#94A3B8" metalness={0.7} roughness={0.3} />
+              </instancedMesh>
+              <instancedMesh ref={mgHeadRef} args={[undefined, undefined, microgridLightCoords.length]} frustumCulled={false}>
+                <boxGeometry args={[0.34, 0.12, 0.48]} />
+                <meshStandardMaterial
+                  color={mgOn ? '#FEF08A' : '#CBD5E1'}
+                  emissive={mgOn ? '#FBBF24' : '#000000'}
+                  emissiveIntensity={mgOn ? effDim * 1.95 : 0}
+                  roughness={0.3}
+                />
+              </instancedMesh>
+              <instancedMesh
+                ref={mgPoolRef}
+                args={[undefined, undefined, microgridLightCoords.length]}
+                visible={mgOn && effDim > 0.12}
+                frustumCulled={false}
+              >
+                <circleGeometry args={[5.8, 16]} />
+                <meshBasicMaterial
+                  color="#FDE68A"
+                  transparent
+                  opacity={effDim * 0.22}
+                  depthWrite={false}
+                />
+              </instancedMesh>
 
-        {/* Conventional City Streetlights (lose power on utility outage!) */}
-        <instancedMesh ref={convPoleRef} args={[undefined, undefined, conventionalLightCoords.length]} castShadow frustumCulled={false}>
-          <cylinderGeometry args={[0.075, 0.115, 6.2, 8]} />
-          <meshStandardMaterial color="#64748B" metalness={0.65} roughness={0.35} />
-        </instancedMesh>
-        <instancedMesh ref={convArmRef} args={[undefined, undefined, conventionalLightCoords.length]} frustumCulled={false}>
-          <boxGeometry args={[0.08, 0.08, 1.4]} />
-          <meshStandardMaterial color="#94A3B8" metalness={0.7} roughness={0.3} />
-        </instancedMesh>
-        <instancedMesh ref={convHeadRef} args={[undefined, undefined, conventionalLightCoords.length]} frustumCulled={false}>
-          <boxGeometry args={[0.34, 0.12, 0.48]} />
-          <meshStandardMaterial
-            color={isNight && gridOnline ? '#FEF08A' : '#94A3B8'}
-            emissive={isNight && gridOnline ? '#FBBF24' : '#000000'}
-            emissiveIntensity={isNight && gridOnline ? 1.7 : 0}
-            roughness={0.3}
-          />
-        </instancedMesh>
+              {/* Conventional City Streetlights (lose power on utility outage!) */}
+              <instancedMesh ref={convPoleRef} args={[undefined, undefined, conventionalLightCoords.length]} castShadow frustumCulled={false}>
+                <cylinderGeometry args={[0.075, 0.115, 6.2, 8]} />
+                <meshStandardMaterial color="#64748B" metalness={0.65} roughness={0.35} />
+              </instancedMesh>
+              <instancedMesh ref={convArmRef} args={[undefined, undefined, conventionalLightCoords.length]} frustumCulled={false}>
+                <boxGeometry args={[0.08, 0.08, 1.4]} />
+                <meshStandardMaterial color="#94A3B8" metalness={0.7} roughness={0.3} />
+              </instancedMesh>
+              <instancedMesh ref={convHeadRef} args={[undefined, undefined, conventionalLightCoords.length]} frustumCulled={false}>
+                <boxGeometry args={[0.34, 0.12, 0.48]} />
+                <meshStandardMaterial
+                  color={convOn ? '#FEF08A' : '#94A3B8'}
+                  emissive={convOn ? '#FBBF24' : '#000000'}
+                  emissiveIntensity={convOn ? effDim * 1.75 : 0}
+                  roughness={0.3}
+                />
+              </instancedMesh>
+              <instancedMesh
+                ref={convPoolRef}
+                args={[undefined, undefined, conventionalLightCoords.length]}
+                visible={convOn && effDim > 0.12}
+                frustumCulled={false}
+              >
+                <circleGeometry args={[5.4, 16]} />
+                <meshBasicMaterial
+                  color="#FDE68A"
+                  transparent
+                  opacity={effDim * 0.18}
+                  depthWrite={false}
+                />
+              </instancedMesh>
+            </>
+          );
+        })()}
       </group>
 
       {/* Distant Outer-Kebele Continuous Neighborhood Context */}

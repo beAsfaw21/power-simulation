@@ -60,6 +60,130 @@ export type DispatchStrategy = 'rule_based' | 'optimization' | 'ai_optimization'
 
 export type WeatherProfile = 'clear_dry' | 'partly_cloudy' | 'kiremt_overcast';
 
+export type WeatherCondition =
+  | 'automatic'
+  | 'clear_sky'
+  | 'partly_cloudy'
+  | 'overcast'
+  | 'light_rain'
+  | 'heavy_rain'
+  | 'thunderstorm'
+  | 'fog'
+  | 'dusty'
+  | 'hot_dry'
+  | 'windy';
+
+export type WeatherOperatingMode = 'live' | 'scenario';
+
+export type WeatherPresetId =
+  | 'clear_sunny'
+  | 'partly_cloudy'
+  | 'overcast'
+  | 'rainy'
+  | 'strong_wind'
+  | 'thunderstorm'
+  | 'fog_mist'
+  | 'dusty_hazy'
+  | 'hot_dry'
+  | 'low_solar_shortfall';
+
+export const SIMULATION_SPEED_OPTIONS = [0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600] as const;
+export type SimulationSpeed = (typeof SIMULATION_SPEED_OPTIONS)[number];
+
+export type WeatherProvenanceLabel =
+  | 'Live observed/analysis weather'
+  | 'Forecast weather'
+  | 'Synthetic scenario weather';
+
+export interface SolarGeometry {
+  dateIso: string;
+  timeSecondsOfDay: number;
+  formattedTime: string;
+  timezone: 'Africa/Addis_Ababa';
+  sunriseSeconds: number;
+  solarNoonSeconds: number;
+  sunsetSeconds: number;
+  sunriseFormatted: string;
+  solarNoonFormatted: string;
+  sunsetFormatted: string;
+  elevationDeg: number;
+  azimuthDeg: number;
+  sunVector: [number, number, number];
+  moonVector: [number, number, number];
+  daylightFactor: number;
+  twilightFactor: number;
+  streetlightDimFactor: number;
+  isNight: boolean;
+  phaseLabel: string;
+}
+
+export interface InstantWeatherState {
+  condition: Exclude<WeatherCondition, 'automatic'>;
+  selectedCondition: WeatherCondition;
+  conditionLabel: string;
+  mode: WeatherOperatingMode;
+  presetId?: WeatherPresetId;
+  temperatureC: number;
+  relativeHumidityPct: number;
+  windSpeedMs: number;
+  windDirectionDeg: number;
+  windDirectionCardinal: string;
+  solarIrradianceWm2: number;
+  clearSkyIrradianceWm2: number;
+  cloudCoverPct: number;
+  rainfallMmPerHr: number;
+  visibilityKm: number;
+  dustAod: number;
+  floodRiskLevel: 'None' | 'Watch' | 'Warning' | 'Severe';
+  weatherAlert?: string;
+  provenanceLabel: WeatherProvenanceLabel;
+  sourceAttribution: string;
+  observedTimestamp?: string;
+  isFallback?: boolean;
+}
+
+export interface LiveWeatherHourlyPoint {
+  timeIso: string;
+  hourOfDay: number;
+  dayOffset: number;
+  temperatureC: number;
+  relativeHumidityPct: number;
+  windSpeedMs: number;
+  windDirectionDeg: number;
+  cloudCoverPct: number;
+  rainfallMmPerHr: number;
+  shortwaveRadiationWm2: number;
+  visibilityKm: number;
+  weatherCode: number;
+  condition: Exclude<WeatherCondition, 'automatic'>;
+}
+
+export interface LiveWeatherPayload {
+  available: boolean;
+  source: string;
+  locationName: string;
+  latitude: number;
+  longitude: number;
+  timezone: string;
+  fetchedAt: string;
+  observedAt: string | null;
+  provenanceLabel: WeatherProvenanceLabel;
+  current: {
+    temperatureC: number;
+    relativeHumidityPct: number;
+    windSpeedMs: number;
+    windDirectionDeg: number;
+    cloudCoverPct: number;
+    rainfallMmPerHr: number;
+    shortwaveRadiationWm2: number;
+    visibilityKm: number;
+    weatherCode: number;
+    condition: Exclude<WeatherCondition, 'automatic'>;
+  } | null;
+  hourly: LiveWeatherHourlyPoint[];
+  error?: string;
+}
+
 export type ScenarioId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I';
 
 export interface MicrogridAsset {
@@ -152,6 +276,17 @@ export interface SimulationParams {
   outageStartHour: number;
   outageDurationHours: number;
   distributionTopology?: 'radial' | 'ring';
+
+  // 24-Hour Time & Dynamic Weather Extensions
+  simulationDate?: string; // YYYY-MM-DD (Africa/Addis_Ababa)
+  weatherCondition?: WeatherCondition;
+  weatherOperatingMode?: WeatherOperatingMode;
+  weatherPresetId?: WeatherPresetId;
+  windDirectionDeg?: number; // 0 = N, 90 = E, 180 = S, 270 = W
+  rainfallMmPerHr?: number;
+  relativeHumidityPct?: number;
+  visibilityKm?: number;
+  streetLightingPeakKw?: number;
 }
 
 export interface AssetHourAllocation {
@@ -176,6 +311,7 @@ export interface HourlySimulationStep {
 
   // Weather & Solar
   solarElevationDeg: number;
+  solarAzimuthDeg?: number;
   irradianceWm2: number;
   forecastIrradianceWm2: number;
   cellTempC: number;
@@ -183,6 +319,19 @@ export interface HourlySimulationStep {
   pvGenerationKw: number;
   pvForecastKw: number;
   pvCurtailmentKw: number;
+
+  // Dynamic Environmental Conditions (24-Hour Upgrade)
+  weatherCondition?: Exclude<WeatherCondition, 'automatic'>;
+  airTempC?: number;
+  relativeHumidityPct?: number;
+  windDirectionDeg?: number;
+  cloudCoverPct?: number;
+  rainfallMmPerHr?: number;
+  visibilityKm?: number;
+  streetLightingLoadKw?: number;
+  sunriseFormatted?: string;
+  sunsetFormatted?: string;
+  weatherProvenance?: WeatherProvenanceLabel;
 
   // Wind (Proposed infrastructure — simulated model output)
   windSpeedMs: number;
@@ -316,6 +465,10 @@ export interface SimulationResult {
   pythonBackendConnected?: boolean;
   scenarioId: ScenarioId;
   strategy: DispatchStrategy;
+  simulationDate?: string;
+  weatherCondition?: WeatherCondition;
+  weatherOperatingMode?: WeatherOperatingMode;
+  simulationSpeed?: number;
   steps: HourlySimulationStep[];
   summary: SimulationSummaryMetrics;
 }

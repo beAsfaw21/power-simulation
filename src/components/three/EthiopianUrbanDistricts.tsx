@@ -733,14 +733,17 @@ export const EthiopianUrbanDistricts: React.FC<{
   onSelect: (id: string) => void;
   gridOnline: boolean;
   isNight: boolean;
+  lightDimFactor?: number;
   visible: boolean;
-}> = ({ selectedId, onSelect, gridOnline, isNight, visible }) => {
+}> = ({ selectedId, onSelect, gridOnline, isNight, lightDimFactor, visible }) => {
   if (!visible) return null;
 
   // Surrounding city loses power on grid outage (conventional grid has NO islanding backup)
   const cityPowered = gridOnline;
-  const windowEmissive = isNight && cityPowered ? '#FBBF24' : cityPowered ? '#38BDF8' : '#0F172A';
-  const windowIntensity = isNight && cityPowered ? 1.15 : cityPowered ? 0.08 : 0;
+  const duskGlow = lightDimFactor ?? (isNight ? 1 : 0);
+  const windowEmissive =
+    duskGlow > 0.25 && cityPowered ? '#FBBF24' : cityPowered ? '#38BDF8' : '#0F172A';
+  const windowIntensity = cityPowered ? 0.08 + duskGlow * 1.12 : 0;
 
   return (
     <group>

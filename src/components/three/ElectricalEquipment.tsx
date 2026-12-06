@@ -1212,6 +1212,9 @@ export const WindTurbineModel: React.FC<{
   });
 
   const hubHeight = 32.0;
+  const windDirDeg = step.windDirectionDeg ?? 115;
+  // Convert meteorological wind-from azimuth (0=N, 90=E, 180=S, 270=W) into nacelle facing yaw
+  const nacelleYawRad = -((windDirDeg - 180) * Math.PI) / 180;
   const statusColor =
     step.windStatus === 'Generating'
       ? '#10B981'
@@ -1290,7 +1293,7 @@ export const WindTurbineModel: React.FC<{
         <meshStandardMaterial color="#475569" roughness={0.4} metalness={0.55} />
       </mesh>
 
-      <group position={[0, hubHeight, 0]} rotation={[0, -0.45, 0]}>
+      <group position={[0, hubHeight, 0]} rotation={[0, nacelleYawRad, 0]}>
         <mesh position={[0, 0, -0.6]} castShadow>
           <boxGeometry args={[1.8, 1.75, 4.1]} />
           <meshStandardMaterial color="#F1F5F9" roughness={0.32} metalness={0.2} />
