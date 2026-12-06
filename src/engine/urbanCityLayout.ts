@@ -29,7 +29,8 @@ export type UrbanBuildingCategory =
   | 'supermarket_bank'
   | 'shops_cafe'
   | 'commercial_plaza'
-  | 'cultural_worship';
+  | 'cultural_worship'
+  | 'petrol_station';
 
 export type UrbanRoofType =
   | 'parapet_slab'
@@ -278,8 +279,8 @@ export const URBAN_BUILDINGS: UrbanBuildingSpec[] = [
     name: 'G+6 South Gateway Apartment A6',
     zone: 'zone_a_apartments',
     category: 'apartment_g6',
-    position: [-64, 0, 132],
-    footprint: [24, 22.8, 18],
+    position: [-56, 0, 132],
+    footprint: [22, 22.8, 18],
     rotationY: Math.PI,
     floors: 7,
     wallColor: '#EAE0D2',
@@ -936,6 +937,30 @@ export const URBAN_BUILDINGS: UrbanBuildingSpec[] = [
     description:
       'G+1 commercial retail arcade serving the Sunrise Real-Estate and East residential blocks on conventional utility power.',
   },
+  {
+    id: 'com_petrol_station',
+    name: 'Adama Boulevard Fuel & Service Station',
+    zone: 'zone_d_commercial',
+    category: 'petrol_station',
+    position: [-81, 0, 125],
+    footprint: [18, 5.4, 18],
+    rotationY: Math.PI,
+    floors: 1,
+    wallColor: '#F1F5F9',
+    accentColor: '#DC2626',
+    roofColor: '#1E3A8A',
+    roofType: 'parapet_slab',
+    hasGroundRetail: true,
+    shopSignText: 'ADAMA ENERGY FUEL · MART',
+    hasCompoundWall: false,
+    hasParkingApron: true,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-B1',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Roadside fuel and service station along South Boulevard featuring illuminated cantilevered pump canopy, fuel dispenser islands, convenience kiosk, price totem, and conventional utility supply.',
+  },
 ];
 
 // =========================================================================
@@ -1050,7 +1075,8 @@ export const CONVENTIONAL_POLES: ConventionalPoleSpec[] = [
   { id: 'conv_lv_w5', label: 'CONV-LV-W5', kind: 'lv_conv_pole', position: [-152.5, 0, 74], rotationY: 0, feederId: 'LV-CITY-W1', voltageKv: 0.4 },
   { id: 'conv_lv_w6', label: 'CONV-LV-W6', kind: 'lv_conv_pole', position: [-152.5, 0, 118], rotationY: 0, feederId: 'LV-CITY-W1', voltageKv: 0.4 },
 
-  { id: 'conv_lv_b1', label: 'CONV-LV-B1', kind: 'lv_conv_pole', position: [-64, 0, 112], rotationY: Math.PI / 2, feederId: 'LV-CITY-B1', voltageKv: 0.4 },
+  { id: 'conv_lv_b0', label: 'CONV-LV-B0', kind: 'lv_conv_pole', position: [-81, 0, 112], rotationY: Math.PI / 2, feederId: 'LV-CITY-B1', voltageKv: 0.4 },
+  { id: 'conv_lv_b1', label: 'CONV-LV-B1', kind: 'lv_conv_pole', position: [-60, 0, 112], rotationY: Math.PI / 2, feederId: 'LV-CITY-B1', voltageKv: 0.4 },
   { id: 'conv_lv_b2', label: 'CONV-LV-B2', kind: 'lv_conv_pole', position: [-26, 0, 112], rotationY: Math.PI / 2, feederId: 'LV-CITY-B1', voltageKv: 0.4 },
   { id: 'conv_lv_b3', label: 'CONV-LV-B3', kind: 'lv_conv_pole', position: [28, 0, 112], rotationY: Math.PI / 2, feederId: 'LV-CITY-B1', voltageKv: 0.4 },
   { id: 'conv_lv_b4', label: 'CONV-LV-B4', kind: 'lv_conv_pole', position: [56, 0, 112], rotationY: Math.PI / 2, feederId: 'LV-CITY-B1', voltageKv: 0.4 },
@@ -1128,7 +1154,7 @@ export const CONVENTIONAL_SPANS: ConventionalSpanSpec[] = (() => {
   addLvChain('conv_lv_ne', 'LV-CITY-A2', [78, 0, -118.5], ['conv_lv_a4', 'conv_lv_a5', 'conv_lv_a6']);
   addLvChain('conv_lv_wn', 'LV-CITY-W1', [-152.5, 0, -8], ['conv_lv_w1', 'conv_lv_w2', 'conv_lv_w3']);
   addLvChain('conv_lv_ws', 'LV-CITY-W1', [-152.5, 0, -8], ['conv_lv_w4', 'conv_lv_w5', 'conv_lv_w6']);
-  addLvChain('conv_lv_sbw', 'LV-CITY-B1', [12, 0, 110.5], ['conv_lv_b2', 'conv_lv_b1']);
+  addLvChain('conv_lv_sbw', 'LV-CITY-B1', [12, 0, 110.5], ['conv_lv_b2', 'conv_lv_b1', 'conv_lv_b0']);
   addLvChain('conv_lv_sbe', 'LV-CITY-B1', [12, 0, 110.5], ['conv_lv_b3', 'conv_lv_b4', 'conv_lv_b5', 'conv_lv_b6']);
   addLvChain('conv_lv_en', 'LV-CITY-B2', [131, 0, 14], ['conv_lv_e1', 'conv_lv_e2', 'conv_lv_e3']);
   addLvChain('conv_lv_es', 'LV-CITY-B2', [131, 0, 14], ['conv_lv_e4', 'conv_lv_e5']);
@@ -1142,6 +1168,7 @@ export const CONVENTIONAL_SPANS: ConventionalSpanSpec[] = (() => {
     ['conv_lv_a4', 'apt_g5_oasis_res'],
     ['conv_lv_a5', 'apt_g5_east_heights'],
     ['conv_lv_a6', 'civic_cultural_hall'],
+    ['conv_lv_b0', 'com_petrol_station'],
     ['conv_lv_b1', 'apt_g6_south_gateway'],
     ['conv_lv_b2', 'apt_g5_south_view'],
     ['conv_lv_b3', 're_villa_corner_1'],

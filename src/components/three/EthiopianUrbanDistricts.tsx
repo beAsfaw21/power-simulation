@@ -123,50 +123,57 @@ const ApartmentBuildingModel: React.FC<{
         <primitive object={stuccoMat} attach="material" />
       </mesh>
 
-      {/* Vertical Accent Wing & Protruding Glazed Staircase/Elevator Core */}
-      <mesh position={[0, 0.54 + totalWallH / 2 + 0.6, frontZ - 0.25]} castShadow>
-        <boxGeometry args={[3.4, totalWallH + 1.2, 1.3]} />
+      {/* Vertical Accent Wing & Protruding Curtain-Wall Glazed Staircase/Elevator Core */}
+      <mesh position={[0, 0.54 + totalWallH / 2 + 0.65, frontZ - 0.15]} castShadow>
+        <boxGeometry args={[3.8, totalWallH + 1.3, 1.55]} />
         <primitive object={accentMat} attach="material" />
       </mesh>
-      <mesh position={[0, 0.54 + totalWallH / 2 + 0.3, frontZ + 0.42]}>
-        <boxGeometry args={[1.65, totalWallH - 1.4, 0.08]} />
+      <mesh position={[0, 0.54 + totalWallH / 2 + 0.35, frontZ + 0.66]}>
+        <boxGeometry args={[2.15, totalWallH - 1.1, 0.09]} />
         <meshStandardMaterial
-          color={windowIntensity > 0.25 ? '#FDE68A' : '#38BDF8'}
+          color={windowIntensity > 0.25 ? '#FDE68A' : '#1E40AF'}
           emissive={windowEmissive}
           emissiveIntensity={windowIntensity * 0.85}
-          roughness={0.14}
-          metalness={0.4}
+          roughness={0.12}
+          metalness={0.55}
         />
       </mesh>
+      {/* Horizontal Aluminum Mullions across Stairwell Curtain Wall */}
+      {Array.from({ length: upperFloors }).map((_, mIdx) => (
+        <mesh key={`m_${mIdx}`} position={[0, 0.54 + groundH + mIdx * upperFloorH, frontZ + 0.72]}>
+          <boxGeometry args={[2.22, 0.12, 0.06]} />
+          <primitive object={trimMat} attach="material" />
+        </mesh>
+      ))}
 
       {/* Ground-Floor Commercial Retail Bays OR Residential Entrance Arcade */}
       <mesh position={[0, 0.54 + groundH, -0.4]} castShadow>
-        <boxGeometry args={[bodyW + 0.55, 0.26, bodyD + 0.55]} />
+        <boxGeometry args={[bodyW + 0.65, 0.28, bodyD + 0.65]} />
         <primitive object={trimMat} attach="material" />
       </mesh>
       {spec.hasGroundRetail ? (
         <>
-          {[-5.6, 5.6].map((sx, idx) => (
-            <group key={idx} position={[sx, 1.9, frontZ - 0.38]}>
+          {[-5.4, 5.4].map((sx, idx) => (
+            <group key={idx} position={[sx, 1.9, frontZ - 0.36]}>
               <mesh>
-                <boxGeometry args={[5.4, 2.35, 0.1]} />
+                <boxGeometry args={[5.5, 2.45, 0.1]} />
                 <meshStandardMaterial
-                  color="#1E293B"
+                  color="#0F172A"
                   emissive={windowEmissive}
-                  emissiveIntensity={windowIntensity * 0.6}
-                  roughness={0.18}
-                  metalness={0.45}
+                  emissiveIntensity={windowIntensity * 0.68}
+                  roughness={0.16}
+                  metalness={0.48}
                 />
               </mesh>
-              {/* Shopfront awning */}
-              <mesh position={[0, 1.45, 0.65]} rotation={[0.15, 0, 0]} castShadow>
-                <boxGeometry args={[5.8, 0.12, 1.35]} />
-                <primitive object={accentMat} attach="material" />
+              {/* Vibrant Ethiopian Shopfront Awning */}
+              <mesh position={[0, 1.48, 0.72]} rotation={[0.16, 0, 0]} castShadow>
+                <boxGeometry args={[5.9, 0.14, 1.45]} />
+                <meshStandardMaterial color={idx === 0 ? spec.accentColor : '#0284C7'} roughness={0.45} />
               </mesh>
             </group>
           ))}
           {signTex && (
-            <group position={[0, 3.85, frontZ + 0.52]}>
+            <group position={[0, 3.88, frontZ + 0.72]}>
               <mesh>
                 <boxGeometry args={[7.4, 0.84, 0.1]} />
                 <meshStandardMaterial color="#1E293B" roughness={0.5} />
@@ -183,15 +190,15 @@ const ApartmentBuildingModel: React.FC<{
           <FramedWindow
             key={i}
             position={[wx, 2.15, frontZ - 0.36]}
-            width={2.6}
-            height={1.15}
+            width={2.7}
+            height={1.2}
             windowEmissive={windowEmissive}
             windowIntensity={windowIntensity}
           />
         ))
       )}
 
-      {/* Upper Floors: Floor Slab Belt Courses, Cantilevered Balconies, Railings & Window Bays */}
+      {/* Upper Floors: Floor Slab Belt Courses, Wraparound Glass Balconies & Recessed Windows */}
       {Array.from({ length: upperFloors }).map((_, flIdx) => {
         const floorBaseY = 0.54 + groundH + flIdx * upperFloorH;
         const winY = floorBaseY + 1.55;
@@ -199,58 +206,79 @@ const ApartmentBuildingModel: React.FC<{
           <group key={flIdx}>
             {/* Concrete Slab Belt Band */}
             <mesh position={[0, floorBaseY + upperFloorH, -0.4]}>
-              <boxGeometry args={[bodyW + 0.34, 0.2, bodyD + 0.34]} />
+              <boxGeometry args={[bodyW + 0.42, 0.22, bodyD + 0.42]} />
               <primitive object={trimMat} attach="material" />
             </mesh>
 
-            {/* Left & Right Stacked Balconies + Framed Windows */}
-            {[-5.6, 5.6].map((bx, bi) => (
-              <React.Fragment key={bi}>
-                <mesh position={[bx, floorBaseY + 0.08, frontZ + 0.22]} castShadow>
-                  <boxGeometry args={[4.4, 0.16, 1.15]} />
-                  <primitive object={trimMat} attach="material" />
-                </mesh>
-                <mesh position={[bx, floorBaseY + 0.55, frontZ + 0.76]}>
-                  <boxGeometry args={[4.4, 0.82, 0.06]} />
-                  <meshStandardMaterial color="#334155" metalness={0.55} roughness={0.35} transparent opacity={0.78} />
-                </mesh>
-                <FramedWindow
-                  position={[bx, winY, frontZ - 0.38]}
-                  width={2.8}
-                  height={1.15}
-                  windowEmissive={windowEmissive}
-                  windowIntensity={windowIntensity}
-                />
-                <FramedWindow
-                  position={[bx, winY, backZ - 0.42]}
-                  rotationY={Math.PI}
-                  width={2.8}
-                  height={1.15}
-                  windowEmissive={windowEmissive}
-                  windowIntensity={windowIntensity}
-                />
-              </React.Fragment>
-            ))}
+            {/* Left & Right Stacked Wraparound Balconies + Corner Piers + Framed Windows */}
+            {[-5.4, 5.4].map((bx, bi) => {
+              const sideSign = bi === 0 ? -1 : 1;
+              return (
+                <React.Fragment key={bi}>
+                  {/* Cantilevered front & side wraparound slab */}
+                  <mesh position={[bx + sideSign * 0.35, floorBaseY + 0.09, frontZ + 0.28]} castShadow>
+                    <boxGeometry args={[5.0, 0.16, 1.32]} />
+                    <primitive object={trimMat} attach="material" />
+                  </mesh>
+                  {/* Tinted glass balcony balustrade */}
+                  <mesh position={[bx + sideSign * 0.35, floorBaseY + 0.56, frontZ + 0.9]}>
+                    <boxGeometry args={[5.0, 0.82, 0.06]} />
+                    <meshStandardMaterial color="#0F172A" metalness={0.62} roughness={0.22} transparent opacity={0.78} />
+                  </mesh>
+                  {/* Side glass wrap return */}
+                  <mesh position={[bx + sideSign * 2.82, floorBaseY + 0.56, frontZ + 0.28]}>
+                    <boxGeometry args={[0.06, 0.82, 1.28]} />
+                    <meshStandardMaterial color="#0F172A" metalness={0.62} roughness={0.22} transparent opacity={0.78} />
+                  </mesh>
+                  {/* Top stainless handrail */}
+                  <mesh position={[bx + sideSign * 0.35, floorBaseY + 0.98, frontZ + 0.9]}>
+                    <boxGeometry args={[5.05, 0.06, 0.08]} />
+                    <primitive object={steelMat} attach="material" />
+                  </mesh>
+                  <FramedWindow
+                    position={[bx, winY, frontZ - 0.38]}
+                    width={3.1}
+                    height={1.25}
+                    windowEmissive={windowEmissive}
+                    windowIntensity={windowIntensity}
+                  />
+                  <FramedWindow
+                    position={[bx, winY, backZ - 0.42]}
+                    rotationY={Math.PI}
+                    width={2.9}
+                    height={1.2}
+                    windowEmissive={windowEmissive}
+                    windowIntensity={windowIntensity}
+                  />
+                </React.Fragment>
+              );
+            })}
 
-            {/* Side Facade Windows */}
+            {/* Side Facade Windows + Split AC Outdoor Condenser Box */}
             {[-bodyW / 2 - 0.02, bodyW / 2 + 0.02].map((sx, si) => (
               <React.Fragment key={si}>
                 <FramedWindow
                   position={[sx, winY, -2.6]}
                   rotationY={si === 0 ? -Math.PI / 2 : Math.PI / 2}
-                  width={2.2}
-                  height={1.1}
+                  width={2.3}
+                  height={1.15}
                   windowEmissive={windowEmissive}
                   windowIntensity={windowIntensity}
                 />
                 <FramedWindow
                   position={[sx, winY, 1.8]}
                   rotationY={si === 0 ? -Math.PI / 2 : Math.PI / 2}
-                  width={2.2}
-                  height={1.1}
+                  width={2.3}
+                  height={1.15}
                   windowEmissive={windowEmissive}
                   windowIntensity={windowIntensity}
                 />
+                {flIdx % 2 === 0 && (
+                  <mesh position={[sx + (si === 0 ? -0.18 : 0.18), floorBaseY + 0.65, -0.4]}>
+                    <boxGeometry args={[0.28, 0.48, 0.68]} />
+                    <meshStandardMaterial color="#E2E8F0" roughness={0.5} />
+                  </mesh>
+                )}
               </React.Fragment>
             ))}
           </group>
@@ -580,54 +608,146 @@ const CommercialCivicModel: React.FC<{
           <boxGeometry args={[w, 0.24, d]} />
           <primitive object={paverMat} attach="material" />
         </mesh>
-        <CompoundWallWithGate width={w - 0.3} depth={d - 0.3} wallColor="#E5DDD0" gateWidth={4.4} wallHeight={1.85} />
-        {/* Stepped Ceremonial Plinth */}
-        <mesh position={[0, 0.48, -0.5]} receiveShadow>
-          <cylinderGeometry args={[7.8, 8.2, 0.55, 8]} />
+        <CompoundWallWithGate width={w - 0.3} depth={d - 0.3} wallColor="#EAE2D3" gateWidth={4.6} wallHeight={1.85} />
+        {/* Stepped Ceremonial Stone Plinth */}
+        <mesh position={[-1.0, 0.48, -0.5]} receiveShadow>
+          <boxGeometry args={[15.8, 0.56, 13.6]} />
           <meshStandardMaterial color="#78716C" roughness={0.86} />
         </mesh>
-        {/* Octagonal Ethiopian Sanctuary Drum */}
-        <mesh position={[0, 3.65, -0.5]} castShadow receiveShadow>
-          <cylinderGeometry args={[7.2, 7.2, 5.8, 8]} />
+        {/* Main Limestone Sanctuary Hall */}
+        <mesh position={[-1.0, 3.6, -0.5]} castShadow receiveShadow>
+          <boxGeometry args={[14.8, 5.7, 12.6]} />
           <primitive object={stuccoMat} attach="material" />
         </mesh>
-        {/* Tiered Octagonal Pitched Roof + Finial */}
-        <mesh position={[0, 7.6, -0.5]} castShadow>
-          <coneGeometry args={[8.1, 2.4, 8]} />
-          <primitive object={roofMat} attach="material" />
+        {/* Roof Parapet & Corner Turquoise Accent Cupolas */}
+        <mesh position={[-1.0, 6.65, -0.5]} castShadow>
+          <boxGeometry args={[15.3, 0.45, 13.1]} />
+          <primitive object={trimMat} attach="material" />
         </mesh>
-        <mesh position={[0, 9.2, -0.5]} castShadow>
-          <cylinderGeometry args={[2.2, 2.4, 1.4, 8]} />
+        {[
+          [-7.2, -5.8],
+          [5.2, -5.8],
+          [-7.2, 4.8],
+        ].map(([cx, cz], ci) => (
+          <group key={ci} position={[cx, 6.88, cz]}>
+            <mesh position={[0, 0.5, 0]} castShadow>
+              <cylinderGeometry args={[0.85, 0.9, 1.0, 12]} />
+              <primitive object={stuccoMat} attach="material" />
+            </mesh>
+            <mesh position={[0, 1.05, 0]} castShadow>
+              <sphereGeometry args={[0.92, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2]} />
+              <meshStandardMaterial color="#0D9488" roughness={0.32} metalness={0.28} />
+            </mesh>
+          </group>
+        ))}
+
+        {/* Central Clerestory Drum & Iconic Turquoise Ribbed Dome */}
+        <mesh position={[-1.0, 7.65, -0.5]} castShadow>
+          <cylinderGeometry args={[5.4, 5.6, 1.8, 20]} />
           <primitive object={stuccoMat} attach="material" />
         </mesh>
-        <mesh position={[0, 10.35, -0.5]} castShadow>
-          <coneGeometry args={[2.6, 1.2, 8]} />
-          <primitive object={roofMat} attach="material" />
+        <mesh position={[-1.0, 8.55, -0.5]} castShadow>
+          <sphereGeometry args={[5.35, 24, 16, 0, Math.PI * 2, 0, Math.PI / 2]} />
+          <meshStandardMaterial color="#0D9488" roughness={0.28} metalness={0.32} />
         </mesh>
-        <mesh position={[0, 11.4, -0.5]}>
-          <cylinderGeometry args={[0.07, 0.07, 1.1, 8]} />
-          <meshStandardMaterial color="#F59E0B" metalness={0.75} roughness={0.25} />
+        <mesh position={[-1.0, 14.3, -0.5]}>
+          <cylinderGeometry args={[0.08, 0.08, 1.4, 8]} />
+          <meshStandardMaterial color="#F59E0B" metalness={0.78} roughness={0.22} />
         </mesh>
-        {/* Front Ceremonial Entrance Portico */}
-        <mesh position={[0, 2.2, 6.8]} castShadow>
-          <boxGeometry args={[4.4, 3.8, 2.2]} />
-          <primitive object={accentMat} attach="material" />
+
+        {/* Tall Slender Landmark Tower / Minaret on Right Side */}
+        <group position={[8.6, 0.24, 3.6]}>
+          <mesh position={[0, 1.6, 0]} castShadow>
+            <boxGeometry args={[2.5, 3.2, 2.5]} />
+            <primitive object={stuccoMat} attach="material" />
+          </mesh>
+          <mesh position={[0, 8.2, 0]} castShadow>
+            <cylinderGeometry args={[0.95, 1.22, 10.6, 12]} />
+            <primitive object={stuccoMat} attach="material" />
+          </mesh>
+          {/* Observation Balcony Collar */}
+          <mesh position={[0, 11.4, 0]} castShadow>
+            <cylinderGeometry args={[1.45, 1.2, 0.65, 12]} />
+            <primitive object={trimMat} attach="material" />
+          </mesh>
+          <mesh position={[0, 14.3, 0]} castShadow>
+            <cylinderGeometry args={[0.78, 0.9, 1.7, 12]} />
+            <primitive object={stuccoMat} attach="material" />
+          </mesh>
+          <mesh position={[0, 15.2, 0]} castShadow>
+            <coneGeometry args={[0.92, 2.6, 12]} />
+            <meshStandardMaterial color="#0D9488" roughness={0.28} metalness={0.32} />
+          </mesh>
+          <mesh position={[0, 16.9, 0]}>
+            <cylinderGeometry args={[0.05, 0.05, 1.1, 8]} />
+            <meshStandardMaterial color="#F59E0B" metalness={0.8} roughness={0.2} />
+          </mesh>
+        </group>
+
+        {/* Arched Entrance Colonnade & Side Windows */}
+        <mesh position={[-1.0, 2.25, 6.45]} castShadow>
+          <boxGeometry args={[6.4, 4.1, 1.9]} />
+          <primitive object={stuccoMat} attach="material" />
         </mesh>
-        {[0, 1, 2, 3].map((idx) => {
-          const ang = (idx * Math.PI) / 2 + Math.PI / 4;
-          return (
+        {[-3.0, -1.0, 1.0].map((wx, idx) => (
+          <FramedWindow
+            key={`f_${idx}`}
+            position={[wx, 2.4, 7.42]}
+            width={1.35}
+            height={2.35}
+            windowEmissive={windowEmissive}
+            windowIntensity={windowIntensity}
+          />
+        ))}
+        {[-4.4, 2.4].map((wx, idx) => (
+          <FramedWindow
+            key={`s_${idx}`}
+            position={[-1.0 + wx, 3.8, 5.84]}
+            width={1.6}
+            height={2.4}
+            windowEmissive={windowEmissive}
+            windowIntensity={windowIntensity}
+          />
+        ))}
+        {[-4.0, -0.5, 3.0].map((wz, idx) => (
+          <React.Fragment key={`lr_${idx}`}>
             <FramedWindow
-              key={idx}
-              position={[Math.sin(ang) * 6.9, 3.8, -0.5 + Math.cos(ang) * 6.9]}
-              rotationY={ang}
-              width={1.5}
-              height={2.2}
+              position={[-8.44, 3.7, wz]}
+              rotationY={-Math.PI / 2}
+              width={1.6}
+              height={2.4}
               windowEmissive={windowEmissive}
               windowIntensity={windowIntensity}
             />
-          );
-        })}
-        <ConventionalMeterBox position={[-6.8, 1.4, 1.0]} rotationY={-Math.PI / 2} />
+            <FramedWindow
+              position={[6.44, 3.7, wz]}
+              rotationY={Math.PI / 2}
+              width={1.6}
+              height={2.4}
+              windowEmissive={windowEmissive}
+              windowIntensity={windowIntensity}
+            />
+          </React.Fragment>
+        ))}
+
+        {/* Ornamental Compound Trees */}
+        {[
+          [-9.6, 6.2],
+          [8.8, -6.2],
+          [-9.6, -6.2],
+        ].map(([tx, tz], ti) => (
+          <group key={ti} position={[tx, 0.24, tz]}>
+            <mesh position={[0, 1.2, 0]} castShadow>
+              <cylinderGeometry args={[0.16, 0.22, 2.4, 7]} />
+              <meshStandardMaterial color="#6B4F3A" roughness={0.92} />
+            </mesh>
+            <mesh position={[0, 2.8, 0]} castShadow>
+              <dodecahedronGeometry args={[1.4, 1]} />
+              <meshStandardMaterial color="#2D5A2E" roughness={0.85} />
+            </mesh>
+          </group>
+        ))}
+        <ConventionalMeterBox position={[-8.52, 1.4, 1.5]} rotationY={-Math.PI / 2} />
       </group>
     );
   }
@@ -727,6 +847,138 @@ const CommercialCivicModel: React.FC<{
   );
 };
 
+// 4B. Roadside Petrol / Fuel & Service Station
+const PetrolStationModel: React.FC<{
+  spec: UrbanBuildingSpec;
+  windowEmissive: string;
+  windowIntensity: number;
+  cityPowered: boolean;
+}> = ({ spec, windowEmissive, windowIntensity, cityPowered }) => {
+  const paverMat = useMemo(() => getPaverBlockMaterial(5, 5), []);
+  const stuccoMat = useMemo(() => getStuccoMaterial('#F1F5F9'), []);
+  const signTex = useMemo(() => getShopSignTexture('ADAMA FUEL · MINI MART', '#1E3A8A', '#F8FAFC'), []);
+  const [w, , d] = spec.footprint;
+
+  return (
+    <group>
+      {/* Concrete Forecourt Apron */}
+      <mesh position={[0, 0.1, 0]} receiveShadow>
+        <boxGeometry args={[w, 0.2, d]} />
+        <primitive object={paverMat} attach="material" />
+      </mesh>
+      <mesh position={[0, 0.16, 1.2]} receiveShadow>
+        <boxGeometry args={[w - 2.2, 0.1, d - 5.2]} />
+        <meshStandardMaterial color="#334155" roughness={0.86} />
+      </mesh>
+
+      {/* Cantilevered Fuel Pump Canopy */}
+      <group position={[-1.0, 0.2, 1.8]}>
+        {/* 4 White Canopy Steel Columns */}
+        {[
+          [-3.8, -2.1],
+          [3.8, -2.1],
+          [-3.8, 2.1],
+          [3.8, 2.1],
+        ].map(([cx, cz], idx) => (
+          <mesh key={idx} position={[cx, 2.35, cz]} castShadow>
+            <boxGeometry args={[0.36, 4.7, 0.36]} />
+            <meshStandardMaterial color="#E2E8F0" roughness={0.35} metalness={0.4} />
+          </mesh>
+        ))}
+        {/* Canopy Main Roof Deck */}
+        <mesh position={[0, 4.85, 0]} castShadow>
+          <boxGeometry args={[11.6, 0.55, 7.2]} />
+          <meshStandardMaterial color="#F8FAFC" roughness={0.35} metalness={0.25} />
+        </mesh>
+        {/* Navy & Red Brand Fascia Strips */}
+        <mesh position={[0, 4.98, 0]}>
+          <boxGeometry args={[11.72, 0.26, 7.32]} />
+          <meshStandardMaterial color="#DC2626" roughness={0.38} />
+        </mesh>
+        <mesh position={[0, 4.72, 0]}>
+          <boxGeometry args={[11.72, 0.22, 7.32]} />
+          <meshStandardMaterial color="#1E3A8A" roughness={0.38} />
+        </mesh>
+        {/* Under-canopy Illuminated Ceiling */}
+        <mesh position={[0, 4.56, 0]}>
+          <boxGeometry args={[10.8, 0.04, 6.4]} />
+          <meshStandardMaterial
+            color="#F8FAFC"
+            emissive={cityPowered ? '#FEF3C7' : '#000000'}
+            emissiveIntensity={cityPowered ? 0.35 + windowIntensity * 0.65 : 0}
+          />
+        </mesh>
+
+        {/* Two Fuel Dispenser Islands + 4 Red/White Pumps */}
+        {[-2.2, 2.2].map((ix, i) => (
+          <group key={i} position={[ix, 0, 0]}>
+            <mesh position={[0, 0.12, 0]} receiveShadow>
+              <boxGeometry args={[1.4, 0.24, 3.4]} />
+              <meshStandardMaterial color="#CBD5E1" roughness={0.7} />
+            </mesh>
+            {[-0.85, 0.85].map((pz, pi) => (
+              <group key={pi} position={[0, 0.85, pz]}>
+                <mesh castShadow>
+                  <boxGeometry args={[0.62, 1.35, 0.48]} />
+                  <meshStandardMaterial color="#F8FAFC" roughness={0.35} />
+                </mesh>
+                <mesh position={[0, 0.45, 0]}>
+                  <boxGeometry args={[0.66, 0.36, 0.52]} />
+                  <meshStandardMaterial color="#DC2626" roughness={0.4} />
+                </mesh>
+              </group>
+            ))}
+          </group>
+        ))}
+
+        {/* Cars refueling at pumps */}
+        <CompositeParkedCar position={[0, 0.02, -0.4]} rotationY={Math.PI / 2} color="#F8FAFC" />
+        <CompositeParkedCar position={[5.1, 0.02, 0.6]} rotationY={Math.PI / 2} color="#1D4ED8" isPickup />
+      </group>
+
+      {/* Convenience Mart / Cashier Kiosk */}
+      <group position={[0, 0.2, -5.6]}>
+        <mesh position={[0, 1.65, 0]} castShadow receiveShadow>
+          <boxGeometry args={[11.2, 3.3, 4.4]} />
+          <primitive object={stuccoMat} attach="material" />
+        </mesh>
+        <mesh position={[0, 3.4, 0]} castShadow>
+          <boxGeometry args={[11.6, 0.32, 4.8]} />
+          <meshStandardMaterial color="#1E3A8A" roughness={0.45} />
+        </mesh>
+        <mesh position={[0, 1.5, 2.23]}>
+          <boxGeometry args={[6.8, 2.2, 0.08]} />
+          <meshStandardMaterial
+            color="#0F172A"
+            emissive={windowEmissive}
+            emissiveIntensity={windowIntensity * 0.72}
+            roughness={0.14}
+            metalness={0.48}
+          />
+        </mesh>
+        <mesh position={[0, 3.05, 2.3]}>
+          <planeGeometry args={[6.2, 0.62]} />
+          <meshBasicMaterial map={signTex} />
+        </mesh>
+      </group>
+
+      {/* Roadside Price Totem Sign */}
+      <group position={[6.8, 0.2, 6.2]}>
+        <mesh position={[0, 2.3, 0]} castShadow>
+          <boxGeometry args={[1.35, 4.6, 0.42]} />
+          <meshStandardMaterial color="#1E3A8A" roughness={0.4} />
+        </mesh>
+        <mesh position={[0, 3.85, 0.22]}>
+          <boxGeometry args={[1.1, 0.85, 0.04]} />
+          <meshStandardMaterial color="#DC2626" emissive={cityPowered ? '#DC2626' : '#000000'} emissiveIntensity={0.35} />
+        </mesh>
+      </group>
+
+      <ConventionalMeterBox position={[-5.7, 1.35, -5.6]} rotationY={-Math.PI / 2} />
+    </group>
+  );
+};
+
 // 5. All Surrounding Conventional City Districts Wrapper
 export const EthiopianUrbanDistricts: React.FC<{
   selectedId: string;
@@ -798,6 +1050,14 @@ export const EthiopianUrbanDistricts: React.FC<{
               b.category === 'commercial_plaza' ||
               b.category === 'cultural_worship') && (
               <CommercialCivicModel spec={b} windowEmissive={windowEmissive} windowIntensity={windowIntensity} />
+            )}
+            {b.category === 'petrol_station' && (
+              <PetrolStationModel
+                spec={b}
+                windowEmissive={windowEmissive}
+                windowIntensity={windowIntensity}
+                cityPowered={cityPowered}
+              />
             )}
           </group>
         );

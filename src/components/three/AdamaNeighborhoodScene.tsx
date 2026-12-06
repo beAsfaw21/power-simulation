@@ -86,7 +86,7 @@ const CAMERA_MODES: Record<
   CameraModeId,
   { pos: [number, number, number]; target: [number, number, number]; label: string }
 > = {
-  aerial: { pos: [-158, 122, 206], target: [-6, 2, -6], label: 'Wide Aerial' },
+  aerial: { pos: [-108, 60, 186], target: [-4, 8, -16], label: 'Wide Aerial' },
   overview: { pos: [165, 134, 210], target: [-6, 2, -4], label: 'High Overview' },
   topdown: { pos: [-8, 365, 14], target: [-8, 0, -4], label: 'Top-Down Plan' },
   street: { pos: [-2.4, 2.0, 34], target: [-2.4, 3.2, -16], label: 'Street Walk' },
@@ -98,7 +98,7 @@ const CAMERA_MODES: Record<
   pole_tx: { pos: [2.5, 7.6, 21.5], target: [10, 5.2, 10], label: 'Pole Tx T2' },
   electrical: { pos: [-45, 76, 112], target: [-8, 2, 0], label: 'Distribution' },
   renewables: { pos: [-88, 48, 128], target: [8, 8, -4], label: 'Renewables' },
-  ai_control: { pos: [-22, 2.9, -10.5], target: [-22, 2.3, -22], label: 'AI Control' },
+  ai_control: { pos: [-22, 6.2, -3.5], target: [-22, 3.6, -22], label: 'AI Control' },
   underground: { pos: [-58, 58, 92], target: [-18, -1, 10], label: 'Underground' },
 };
 
@@ -345,10 +345,10 @@ const SceneEnvironmentAndRig: React.FC<{
   }
   const fogHex = `#${_fogFinal.getHexString()}`;
 
-  // Visibility-coupled fog distance (fog 0.85 km -> tight depth; clear 24 km -> 760m)
+  // Visibility-coupled fog distance (fog 0.85 km -> tight depth; clear 24 km -> crisp Rift-Valley horizon haze)
   const visRatio = Math.max(0.04, Math.min(1, weather.visibilityKm / 20));
-  const fogNear = Math.round(28 + visRatio * 290);
-  const fogFar = Math.round(160 + visRatio * 600);
+  const fogNear = Math.round(95 + visRatio * 305);
+  const fogFar = Math.round(250 + visRatio * 650);
 
   const hemiSky =
     solar.daylightFactor > 0.35
@@ -403,7 +403,7 @@ const SceneEnvironmentAndRig: React.FC<{
         maxPolarAngle={cameraMode === 'street' ? Math.PI / 1.75 : Math.PI / 2.06}
         minDistance={cameraMode === 'street' || cameraMode === 'ai_control' || cameraMode === 'pole_tx' ? 0.5 : 8}
         maxDistance={460}
-        target={[-6, 2, -6]}
+        target={[-4, 8, -16]}
         onStart={() => {
           transitioningRef.current = false;
         }}
@@ -654,7 +654,7 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
           frameloop={isSoftwareGl ? 'demand' : 'always'}
           dpr={isSoftwareGl ? 1 : [1, 2]}
           shadows={!isSoftwareGl}
-          camera={{ position: CAMERA_MODES.aerial.pos, fov: 44, near: 0.5, far: 1200 }}
+          camera={{ position: CAMERA_MODES.aerial.pos, fov: 45, near: 0.5, far: 1400 }}
           gl={{
             antialias: !isSoftwareGl,
             powerPreference: 'high-performance',

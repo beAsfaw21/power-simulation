@@ -88,14 +88,18 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
       const vy = terrainHeightAt(vx, vz);
       pos.setY(i, vy);
 
-      const hFactor = Math.min(1, Math.max(0, vy / 24));
+      const hFactor = Math.min(1, Math.max(0, vy / 42));
+      const ridgeMist = Math.max(0, Math.min(1, (vy - 24) / 20));
       const scrubPatch =
         (Math.sin(vx * 0.045 + 1.1) * Math.cos(vz * 0.048 - 0.5) + 1) * 0.5;
-      const greenMix = vy > 0.2 ? scrubPatch * 0.14 : scrubPatch * 0.1;
+      const greenMix = vy > 0.2 ? scrubPatch * 0.22 : scrubPatch * 0.11;
+      const r = 0.82 - hFactor * 0.24 - greenMix * 1.05 + ridgeMist * 0.12;
+      const g = 0.81 - hFactor * 0.12 + greenMix * 0.28 + ridgeMist * 0.1;
+      const b = 0.70 - hFactor * 0.20 - greenMix * 0.92 + ridgeMist * 0.16;
       _color.setRGB(
-        0.84 - hFactor * 0.16 - greenMix * 1.05,
-        0.82 - hFactor * 0.05 + greenMix * 0.32,
-        0.72 - hFactor * 0.14 - greenMix * 0.9
+        Math.min(1, Math.max(0.15, r)),
+        Math.min(1, Math.max(0.18, g)),
+        Math.min(1, Math.max(0.15, b))
       );
       colors[i * 3] = _color.r;
       colors[i * 3 + 1] = _color.g;
@@ -148,20 +152,34 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
       [-56, 0, -9.5], [-34, 0, -9.5], [-16, 0, -9.5], [16, 0, -9.5], [38, 0, -9.5], [52, 0, -9.5],
       [-56, 0, 9.5], [-34, 0, 9.5], [-16, 0, 9.5], [40, 0, 9.5], [52, 0, 9.5],
       [-9.5, 0, -34], [9.5, 0, -34], [-9.5, 0, 26], [9.5, 0, 26], [-9.5, 0, 62], [9.5, 0, 62],
+      // Microgrid Campus Perimeter Green Buffers (PV, BESS, Control Centre)
+      [-64, 0, 86], [-64, 0, 62], [-16, 0, 86], [-16, 0, 62],
+      [-64, 0, 14], [-15, 0, 22], [-15, 0, 38],
+      [-42, 0, -24], [-58, 0, -24], [-58, 0, -38], [-15, 0, -40],
       // North Ring & Zone A Apartment Boulevard Trees
       [-80, 0, -120], [-46, 0, -120], [-10, 0, -120], [42, 0, -120], [78, 0, -120], [112, 0, -120],
-      [-50, 0, -104], [-18, 0, -104], [24, 0, -104], [54, 0, -104],
+      [-50, 0, -104], [-18, 0, -104], [24, 0, -104], [54, 0, -104], [92, 0, -104],
+      [-86, 0, -138], [-4, 0, -138], [42, 0, -138], [114, 0, -138],
       // South Ring & Zone B Real-Estate Landscaping
-      [-78, 0, 114], [-44, 0, 114], [14, 0, 114], [44, 0, 114], [70, 0, 114], [96, 0, 114],
-      [-18, 0, 96], [24, 0, 96], [52, 0, 96],
+      [-114, 0, 114], [-96, 0, 114], [-70, 0, 114], [-44, 0, 114], [14, 0, 114], [44, 0, 114], [70, 0, 114], [96, 0, 114],
+      [-118, 0, 96], [-86, 0, 96], [-54, 0, 96], [-18, 0, 96], [24, 0, 96], [52, 0, 96], [88, 0, 96],
+      [-104, 0, 134], [-12, 0, 134], [16, 0, 134], [116, 0, 134],
       // West Commercial & Ordinary Neighborhood Trees
       [-154, 0, -44], [-154, 0, 44], [-154, 0, -102], [-154, 0, 102],
       [-172, 0, -104], [-172, 0, 104], [-138, 0, -40], [-138, 0, 38],
-      // East Collector & Real-Estate Trees
+      [-194, 0, -64], [-194, 0, 0], [-194, 0, 64], [-194, 0, 112],
+      // East Collector, Real-Estate & Cultural Dome Compound Groves
       [134, 0, -98], [134, 0, -52], [134, 0, 34], [134, 0, 82], [164, 0, 48], [184, 0, 48],
-      // Green belts & peripheral Rift-Valley acacia clusters
+      [138, 0, -148], [174, 0, -148], [176, 0, -132], [138, 0, -126], [174, 0, -122], [156, 0, -163],
+      [186, 0, -122], [192, 0, -148], [192, 0, 18], [192, 0, 92],
+      // Green belts, Eastern Drainage Channel & Rift-Valley foothill groves (clear of HV corridor)
       [24, 0, -38], [46, 0, -24], [46, 0, 24], [116, 0, -40], [116, 0, 18], [116, 0, 68],
+      [98, 0, -74], [98, 0, -28], [98, 0, 28], [98, 0, 74], [114, 0, -76], [114, 0, 88],
       [-146, 0, -162.5], [14, 0, -162.5], [82, 0, -162.5], [-44, 0, 156], [48, 0, 156], [142, 0, 156],
+      [-198, 0, -168], [-164, 0, -182], [-76, 0, -176], [-32, 0, -182], [18, 0, -178], [64, 0, -182], [118, 0, -176], [172, 0, -180],
+      [-212, 0, -122], [-214, 0, -68], [-212, 0, -18], [-214, 0, 34], [-212, 0, 92], [-210, 0, 146],
+      [212, 0, -136], [216, 0, -88], [214, 0, -28], [212, 0, 24], [214, 0, 76], [210, 0, 132],
+      [-168, 0, 172], [-112, 0, 174], [-58, 0, 174], [16, 0, 174], [84, 0, 174], [154, 0, 172],
     ],
     []
   );
@@ -172,9 +190,12 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
       [-32, 8.5], [18, 8.5], [42, 8.5],
       [-8.5, -20], [8.5, -20], [-8.5, 20], [8.5, 20],
       [-46, -122], [10, -122], [44, -122], [74, -122],
-      [-44, 116], [16, 116], [42, 116], [68, 116],
+      [-114, 115.5], [-44, 115.5], [16, 115.5], [42, 115.5], [68, 115.5],
       [-152, -12], [-152, 12], [132, -10], [132, 10],
       [0, 100.5], [0, 107.5], [120.8, 0], [127.2, 0],
+      // Raised median ornamental shrubs along Main Avenue (Z=0) & South Boulevard (Z=104)
+      [-118, 0], [-92, 0], [-48, 0], [-22, 0], [22, 0], [44, 0], [84, 0], [102, 0],
+      [-120, 104], [-92, 104], [-48, 104], [-26, 104], [26, 104], [46, 104], [84, 104], [104, 104],
     ],
     []
   );
@@ -338,30 +359,41 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
     populateLights(conventionalLightCoords, convPoleRef.current, convArmRef.current, convHeadRef.current, convPoolRef.current);
   }, [microgridLightCoords, conventionalLightCoords]);
 
-  // 3. Distant Outer-Kebele Neighborhood Context (outside the 400m x 340m active urban area)
+  // 3. Distant Outer-Kebele Neighborhood Context (dense Rift-Valley urban sprawl outside active 400m x 340m district)
   const distantHousesRef = useRef<THREE.InstancedMesh>(null);
   const distantRoofsRef = useRef<THREE.InstancedMesh>(null);
   const distantData = useMemo(() => {
-    const pts: { x: number; z: number; w: number; h: number; d: number; rot: number; color: string }[] = [];
-    const wallColors = ['#B4A38E', '#A69684', '#9E9388', '#B9AC9B', '#8E857B'];
-    for (let i = 0; i < 84; i++) {
-      const angle = (i / 84) * Math.PI * 2;
-      const ring = i % 2 === 0 ? 256 : 292;
-      const radius = ring + ((i * 19) % 26);
-      const x = Math.cos(angle) * radius;
-      const z = Math.sin(angle) * radius * 0.84;
-      if (x > -155 && x < -85 && z < 0) continue;
-      if (Math.abs(z) < 12 || Math.abs(x) < 12) continue;
-      pts.push({
-        x,
-        z,
-        w: 5.8 + (i % 4) * 1.4,
-        h: 2.8 + (i % 3) * 1.3,
-        d: 5.0 + ((i + 1) % 3) * 1.2,
-        rot: angle + (i % 2) * 0.35,
-        color: wallColors[i % wallColors.length],
-      });
-    }
+    const pts: { x: number; z: number; w: number; h: number; d: number; rot: number; color: string; roofColor: string }[] = [];
+    const wallColors = ['#EAE2D6', '#DDD3C4', '#D6C4AD', '#CBD5E1', '#E2D4C0', '#CBBBA6'];
+    const roofColors = ['#9A3412', '#B45309', '#475569', '#0F766E', '#7C2D12', '#64748B'];
+    const rings = [218, 240, 264, 290, 318];
+    rings.forEach((baseR, rIdx) => {
+      const count = 48 + rIdx * 8;
+      for (let i = 0; i < count; i++) {
+        const angle = ((i + rIdx * 0.37) / count) * Math.PI * 2;
+        const jitterR = ((i * 23 + rIdx * 11) % 19) - 9;
+        const radius = baseR + jitterR;
+        const x = Math.cos(angle) * radius;
+        const z = Math.sin(angle) * radius * 0.84;
+        if (x > -158 && x < -84 && z < 0) continue; // Keep HV corridor unobstructed
+        if (Math.abs(z) < 13 || Math.abs(x) < 13) continue;
+        if (Math.abs(z + 112) < 11 || Math.abs(z - 104) < 11) continue;
+        if (Math.abs(x + 146) < 11 || Math.abs(x - 124) < 11) continue;
+        const groundY = terrainHeightAt(x, z);
+        if (groundY > 14.5) continue; // Stay in basin & lower foothill terraces
+        const isTall = (i + rIdx) % 9 === 0 && groundY < 4.5;
+        pts.push({
+          x,
+          z,
+          w: isTall ? 11.5 : 6.2 + (i % 4) * 1.4,
+          h: isTall ? 8.2 + (i % 3) * 1.8 : 3.0 + (i % 3) * 1.4,
+          d: isTall ? 9.2 : 5.4 + ((i + 1) % 3) * 1.3,
+          rot: angle + (i % 2) * 0.35,
+          color: wallColors[(i + rIdx) % wallColors.length],
+          roofColor: roofColors[(i * 3 + rIdx) % roofColors.length],
+        });
+      }
+    });
     return pts;
   }, []);
 
@@ -377,17 +409,22 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
       _color.set(b.color);
       distantHousesRef.current!.setColorAt(i, _color);
 
-      _dummy.position.set(b.x, y + b.h + 0.24, b.z);
-      _dummy.scale.set(b.w + 0.5, 0.34, b.d + 0.5);
+      const roofH = b.h > 6.5 ? 0.65 : 1.45;
+      _dummy.rotation.set(0, b.rot + Math.PI / 4, 0);
+      _dummy.position.set(b.x, y + b.h + roofH * 0.45, b.z);
+      _dummy.scale.set(b.w * 1.08, roofH, b.d * 1.08);
       _dummy.updateMatrix();
       distantRoofsRef.current!.setMatrixAt(i, _dummy.matrix);
+      _color.set(b.roofColor);
+      distantRoofsRef.current!.setColorAt(i, _color);
     });
     distantHousesRef.current.instanceMatrix.needsUpdate = true;
     if (distantHousesRef.current.instanceColor) distantHousesRef.current.instanceColor.needsUpdate = true;
     distantRoofsRef.current.instanceMatrix.needsUpdate = true;
+    if (distantRoofsRef.current.instanceColor) distantRoofsRef.current.instanceColor.needsUpdate = true;
   }, [distantData]);
 
-  // 4. Composite Animated Ethiopian Vehicles (Minibus Taxis, Bajajs, Sedans, Pickups) & Articulated Pedestrians
+  // 4. Composite Animated Ethiopian Vehicles (Anbessa/Sheger Buses, Minibus Taxis, Bajajs, Sedans, Pickups) & Articulated Pedestrians
   const vehicleBodyRef = useRef<THREE.InstancedMesh>(null);
   const vehicleCabinRef = useRef<THREE.InstancedMesh>(null);
   const vehicleGlassRef = useRef<THREE.InstancedMesh>(null);
@@ -398,18 +435,33 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
 
   const vehicles = useMemo(
     () => [
-      { axis: 'x' as const, laneOffset: -2.2, roadCoord: 0, center: 0, span: 360, speed: 7.5, phase: 0, color: '#1D4ED8', length: 4.5 }, // Blue-white minibus taxi
-      { axis: 'x' as const, laneOffset: 2.2, roadCoord: 0, center: 0, span: 360, speed: -6.2, phase: 110, color: '#0284C7', length: 2.5 }, // Bajaj
-      { axis: 'x' as const, laneOffset: -2.2, roadCoord: 0, center: 0, span: 360, speed: 6.8, phase: 220, color: '#E2E8F0', length: 4.6 }, // White pickup
+      // Divided Main Avenue (Z = 0)
+      { axis: 'x' as const, laneOffset: -2.4, roadCoord: 0, center: 0, span: 360, speed: 7.5, phase: 0, color: '#1D4ED8', length: 4.5 }, // Blue-white minibus taxi
+      { axis: 'x' as const, laneOffset: 2.4, roadCoord: 0, center: 0, span: 360, speed: -6.2, phase: 110, color: '#0284C7', length: 2.5 }, // Bajaj
+      { axis: 'x' as const, laneOffset: -2.4, roadCoord: 0, center: 0, span: 360, speed: 6.8, phase: 220, color: '#E2E8F0', length: 4.6 }, // White pickup
+      { axis: 'x' as const, laneOffset: 2.4, roadCoord: 0, center: 0, span: 360, speed: -5.8, phase: 280, color: '#1E40AF', length: 8.6 }, // City Bus EW
+      { axis: 'x' as const, laneOffset: -2.4, roadCoord: 0, center: 0, span: 360, speed: 7.1, phase: 135, color: '#CA8A04', length: 4.3 }, // Yellow-trim taxi
+      // Main North-South Collector (X = 0)
       { axis: 'z' as const, laneOffset: -2.1, roadCoord: 0, center: 0, span: 290, speed: 6.0, phase: 24, color: '#1D4ED8', length: 4.3 },
       { axis: 'z' as const, laneOffset: 2.1, roadCoord: 0, center: 0, span: 290, speed: -5.5, phase: 150, color: '#0284C7', length: 2.5 },
-      { axis: 'x' as const, laneOffset: -1.8, roadCoord: -112, center: 18, span: 300, speed: 6.4, phase: 40, color: '#1D4ED8', length: 4.4 }, // North Ring Minibus
-      { axis: 'x' as const, laneOffset: 1.8, roadCoord: -112, center: 18, span: 300, speed: -5.8, phase: 180, color: '#475569', length: 4.1 }, // Sedan
-      { axis: 'x' as const, laneOffset: -1.8, roadCoord: 104, center: 18, span: 300, speed: 6.1, phase: 70, color: '#0F766E', length: 4.2 }, // South Ring
-      { axis: 'x' as const, laneOffset: 1.8, roadCoord: 104, center: 18, span: 300, speed: -5.2, phase: 210, color: '#0284C7', length: 2.5 }, // South Bajaj
-      { axis: 'z' as const, laneOffset: -1.8, roadCoord: -146, center: 0, span: 260, speed: 5.4, phase: 55, color: '#B45309', length: 4.0 }, // West Commercial Collector
-      { axis: 'z' as const, laneOffset: 1.8, roadCoord: 124, center: 0, span: 260, speed: -5.6, phase: 95, color: '#1E40AF', length: 4.4 }, // East Collector
+      { axis: 'z' as const, laneOffset: -2.1, roadCoord: 0, center: 0, span: 290, speed: 5.9, phase: 195, color: '#E2E8F0', length: 4.4 },
+      // North Ring Avenue (Z = -112)
+      { axis: 'x' as const, laneOffset: -1.9, roadCoord: -112, center: 18, span: 300, speed: 6.4, phase: 40, color: '#1D4ED8', length: 4.4 },
+      { axis: 'x' as const, laneOffset: 1.9, roadCoord: -112, center: 18, span: 300, speed: -5.8, phase: 180, color: '#475569', length: 4.1 },
+      { axis: 'x' as const, laneOffset: -1.9, roadCoord: -112, center: 18, span: 300, speed: 5.4, phase: 230, color: '#1D4ED8', length: 8.4 }, // North Ring City Bus
+      // South Divided Foreground Boulevard (Z = 104)
+      { axis: 'x' as const, laneOffset: -2.1, roadCoord: 104, center: 18, span: 310, speed: 6.1, phase: 18, color: '#1D4ED8', length: 8.8 }, // Foreground Blue-White City Bus
+      { axis: 'x' as const, laneOffset: 2.1, roadCoord: 104, center: 18, span: 310, speed: -5.4, phase: 95, color: '#CA8A04', length: 4.5 }, // Yellow-green Minibus
+      { axis: 'x' as const, laneOffset: -2.1, roadCoord: 104, center: 18, span: 310, speed: 6.6, phase: 165, color: '#E2E8F0', length: 4.3 }, // White Sedan/SUV
+      { axis: 'x' as const, laneOffset: 2.1, roadCoord: 104, center: 18, span: 310, speed: -5.2, phase: 210, color: '#0284C7', length: 2.5 }, // South Bajaj
+      { axis: 'x' as const, laneOffset: 2.1, roadCoord: 104, center: 18, span: 310, speed: -6.3, phase: 270, color: '#0F766E', length: 4.2 }, // Green Sedan
+      // West & East District Collectors & Community Streets
+      { axis: 'z' as const, laneOffset: -1.8, roadCoord: -146, center: 0, span: 260, speed: 5.4, phase: 55, color: '#B45309', length: 4.0 },
+      { axis: 'z' as const, laneOffset: 1.8, roadCoord: -146, center: 0, span: 260, speed: -5.1, phase: 185, color: '#E2E8F0', length: 4.4 },
+      { axis: 'z' as const, laneOffset: 1.8, roadCoord: 124, center: 0, span: 260, speed: -5.6, phase: 95, color: '#1E40AF', length: 4.4 },
+      { axis: 'z' as const, laneOffset: -1.8, roadCoord: 124, center: 0, span: 260, speed: 5.0, phase: 220, color: '#0284C7', length: 2.5 },
       { axis: 'x' as const, laneOffset: -1.4, roadCoord: -48, center: 15, span: 150, speed: 4.5, phase: 35, color: '#0F766E', length: 4.0 },
+      { axis: 'x' as const, laneOffset: 1.4, roadCoord: 48, center: 15, span: 150, speed: -4.2, phase: 95, color: '#E2E8F0', length: 4.3 },
     ],
     []
   );
@@ -458,30 +510,34 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
         const cosR = Math.cos(rot);
         const sinR = Math.sin(rot);
 
+        const isBus = v.length > 7.0;
+        const bodyW = isBus ? 1.82 : 1.56;
+        const bodyH = isBus ? 0.85 : 0.62;
         _dummy.rotation.set(0, rot, 0);
-        _dummy.position.set(vx, 0.56, vz);
-        _dummy.scale.set(v.length, 0.62, 1.56);
+        _dummy.position.set(vx, isBus ? 0.72 : 0.56, vz);
+        _dummy.scale.set(v.length, bodyH, bodyW);
         _dummy.updateMatrix();
         vehicleBodyRef.current!.setMatrixAt(i, _dummy.matrix);
 
-        _dummy.position.set(vx, 1.08, vz);
-        _dummy.scale.set(v.length * 0.68, 0.52, 1.42);
+        _dummy.position.set(vx, isBus ? 1.54 : 1.08, vz);
+        _dummy.scale.set(isBus ? v.length * 0.94 : v.length * 0.68, isBus ? 0.86 : 0.52, isBus ? 1.76 : 1.42);
         _dummy.updateMatrix();
         vehicleCabinRef.current!.setMatrixAt(i, _dummy.matrix);
 
-        _dummy.position.set(vx, 1.08, vz);
-        _dummy.scale.set(v.length * 0.71, 0.36, 1.46);
+        _dummy.position.set(vx, isBus ? 1.56 : 1.08, vz);
+        _dummy.scale.set(isBus ? v.length * 0.95 : v.length * 0.71, isBus ? 0.52 : 0.36, isBus ? 1.79 : 1.46);
         _dummy.updateMatrix();
         vehicleGlassRef.current!.setMatrixAt(i, _dummy.matrix);
 
         // Front & Rear Axle Tire Pairs (2 instances per vehicle)
-        const axleOff = v.length * 0.31;
+        const axleOff = v.length * (isBus ? 0.34 : 0.31);
+        const wheelSize = isBus ? 0.74 : 0.56;
         [-axleOff, axleOff].forEach((ax, ai) => {
           const wx = vx + ax * cosR;
           const wz = vz - ax * sinR;
           _dummy.rotation.set(0, rot, 0);
-          _dummy.position.set(wx, 0.28, wz);
-          _dummy.scale.set(0.56, 0.56, 1.66);
+          _dummy.position.set(wx, wheelSize * 0.5, wz);
+          _dummy.scale.set(wheelSize, wheelSize, bodyW + 0.1);
           _dummy.updateMatrix();
           vehicleWheelsRef.current!.setMatrixAt(i * 2 + ai, _dummy.matrix);
         });
@@ -713,17 +769,33 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
           </mesh>
         ))}
 
-        {/* Dashed Road Centerlines & Crosswalks */}
-        {Array.from({ length: 40 }).map((_, idx) => {
-          const mx = -184 + idx * 9.4;
-          if (Math.abs(mx) < 7 || Math.abs(mx + 70) < 6 || Math.abs(mx - 62) < 6 || Math.abs(mx + 146) < 7 || Math.abs(mx - 124) < 12) return null;
-          return (
-            <mesh key={`ew_${idx}`} position={[mx, 0.072, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-              <planeGeometry args={[4.2, 0.2]} />
-              <meshBasicMaterial color="#E2E8F0" polygonOffset polygonOffsetFactor={-1} />
+        {/* Raised Landscaped Boulevard Medians along Main EW Avenue (Z=0) & South Boulevard (Z=104) */}
+        {[
+          [-175.5, 0, 45],
+          [-107.5, 0, 63],
+          [-36, 0, 56],
+          [32, 0, 48],
+          [90, 0, 44],
+          [167, 0, 62],
+          [-107.5, 104, 63],
+          [-38.5, 104, 51],
+          [34.5, 104, 43],
+          [92.5, 104, 49],
+          [160.5, 104, 59],
+        ].map(([mx, mz, mw], mi) => (
+          <group key={`median_${mi}`} position={[mx, 0.08, mz]}>
+            <mesh receiveShadow>
+              <boxGeometry args={[mw, 0.14, 0.88]} />
+              <primitive object={sidewalkMat} attach="material" />
             </mesh>
-          );
-        })}
+            <mesh position={[0, 0.08, 0]} receiveShadow>
+              <boxGeometry args={[mw - 0.5, 0.06, 0.54]} />
+              <primitive object={lawnMat} attach="material" />
+            </mesh>
+          </group>
+        ))}
+
+        {/* Dashed Road Centerlines & Crosswalks (secondary avenues & N-S collector) */}
         {Array.from({ length: 32 }).map((_, idx) => {
           const mz = -152 + idx * 9.8;
           if (Math.abs(mz) < 7 || Math.abs(mz + 48) < 6 || Math.abs(mz - 48) < 6 || Math.abs(mz + 112) < 6 || Math.abs(mz - 104) < 13) return null;
@@ -742,6 +814,23 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
             </mesh>
             <mesh position={[o, 0.078, -6.4]} rotation={[-Math.PI / 2, 0, 0]}>
               <planeGeometry args={[0.6, 2.2]} />
+              <meshBasicMaterial color="#F8FAFC" polygonOffset polygonOffsetFactor={-2} />
+            </mesh>
+          </React.Fragment>
+        ))}
+        {/* South Boulevard & Petrol Station Gateway Zebra Crosswalks */}
+        {[-2.6, -1.3, 0, 1.3, 2.6].map((oz, idx) => (
+          <React.Fragment key={`sb_cw_${idx}`}>
+            <mesh position={[-13.2, 0.078, 104 + oz]} rotation={[-Math.PI / 2, 0, 0]}>
+              <planeGeometry args={[2.1, 0.55]} />
+              <meshBasicMaterial color="#F8FAFC" polygonOffset polygonOffsetFactor={-2} />
+            </mesh>
+            <mesh position={[13.2, 0.078, 104 + oz]} rotation={[-Math.PI / 2, 0, 0]}>
+              <planeGeometry args={[2.1, 0.55]} />
+              <meshBasicMaterial color="#F8FAFC" polygonOffset polygonOffsetFactor={-2} />
+            </mesh>
+            <mesh position={[-64.5, 0.078, 104 + oz]} rotation={[-Math.PI / 2, 0, 0]}>
+              <planeGeometry args={[2.1, 0.55]} />
               <meshBasicMaterial color="#F8FAFC" polygonOffset polygonOffsetFactor={-2} />
             </mesh>
           </React.Fragment>
@@ -1035,8 +1124,8 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
           <meshStandardMaterial color="#FFFFFF" roughness={0.92} />
         </instancedMesh>
         <instancedMesh ref={distantRoofsRef} args={[undefined, undefined, distantData.length]} frustumCulled={false}>
-          <boxGeometry args={[1, 1, 1]} />
-          <meshStandardMaterial color="#4B4744" roughness={0.72} metalness={0.22} />
+          <coneGeometry args={[0.74, 0.78, 4]} />
+          <meshStandardMaterial color="#FFFFFF" roughness={0.72} metalness={0.18} />
         </instancedMesh>
       </group>
 

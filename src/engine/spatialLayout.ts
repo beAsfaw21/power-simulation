@@ -406,12 +406,14 @@ export function terrainHeightAt(x: number, z: number): number {
     // Gentle east-side drainage depression along channel X in (98..114)
     return x > 98 && x < 114 && Math.abs(z) <= 122 ? -0.15 : 0;
   }
-  const slope = Math.min(1, dist / 115);
+  const slope = Math.min(1, dist / 120);
   const ridge =
-    Math.sin(x * 0.025 + 0.7) * Math.cos(z * 0.022 - 0.3) * 5.8 +
-    Math.sin((x + z) * 0.015) * 3.8;
-  const northLift = z < -170 ? Math.min(20, (-z - 170) * 0.16) : 0;
-  return Math.max(-0.3, slope * slope * 22 + Math.max(0, ridge) * slope + northLift * slope);
+    Math.sin(x * 0.022 + 0.7) * Math.cos(z * 0.02 - 0.3) * 8.4 +
+    Math.sin((x + z) * 0.014) * 5.6 +
+    Math.cos(x * 0.011 - z * 0.013) * 4.2;
+  const northLift = z < -170 ? Math.min(36, (-z - 170) * 0.24) : 0;
+  const eastWestLift = Math.abs(x) > 215 ? Math.min(14, (Math.abs(x) - 215) * 0.11) : 0;
+  return Math.max(-0.3, slope * slope * 26 + Math.max(0, ridge) * slope + (northLift + eastWestLift) * slope);
 }
 
 export interface SpatialValidationIssue {

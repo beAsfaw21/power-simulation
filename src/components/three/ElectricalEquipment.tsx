@@ -8,6 +8,7 @@ import {
   HvTowerSpec,
   SUBSTATION_INCOMING_GANTRY_WORLD,
   generateCatenaryPoints,
+  terrainHeightAt,
 } from '../../engine/spatialLayout';
 import {
   DistributionNetworkGraph,
@@ -459,6 +460,22 @@ export const HvTransmissionCorridorModel: React.FC<{ gridOnline: boolean }> = ({
   const conductorColor = gridOnline ? '#B8C2CC' : '#717B86';
   const conductorEmissive = '#000000';
 
+  const horizonTowerSpec = useMemo<HvTowerSpec>(() => {
+    const hy = terrainHeightAt(-134, -195);
+    return {
+      id: 'HV-T0-HORIZON',
+      label: 'TWR-00 RIDGE',
+      role: 'suspension',
+      position: [-134, hy, -195],
+      rotationY: -0.22,
+      baseWidthM: 5.2,
+      totalHeightM: 25.0,
+      crossarmHeightsM: [17.0, 21.2],
+      crossarmSpansM: [9.0, 7.2],
+      earthPeakHeightM: 24.8,
+    };
+  }, []);
+
   // Compute exact attachment points per tower in corridor-local coordinates
   const spans = useMemo(() => {
     const getTowerAttachments = (twr: HvTowerSpec, side: 'north' | 'south') => {
@@ -489,20 +506,17 @@ export const HvTransmissionCorridorModel: React.FC<{ gridOnline: boolean }> = ({
 
     const list: { id: string; points: [number, number, number][]; isEarth: boolean }[] = [];
 
-    // Horizon incoming span from north foothills (-134, y, -195) -> T1 north side
+    // Incoming span from ridge horizon tower HV-T0 -> T1 north side
+    const t0South = getTowerAttachments(horizonTowerSpec, 'south');
     const t1North = getTowerAttachments(HV_TOWER_SPECS[0], 'north');
-    const horizonOriginWorld: [number, number, number] = [-134, 24.5, -195];
-    const hOffsets = [-4.2, 0, 4.2];
-    hOffsets.forEach((hx, pi) => {
-      const start = worldToHvLocal([horizonOriginWorld[0] + hx, 18.5 + (pi === 1 ? 4.0 : 0), horizonOriginWorld[2]]);
+    t0South.phases.forEach((start, pi) => {
       list.push({
         id: `hv_in_${pi}`,
         points: generateCatenaryPoints(start, t1North.phases[pi], 2.4, 14),
         isEarth: false,
       });
     });
-    [-2.15, 2.15].forEach((ex, ei) => {
-      const start = worldToHvLocal([horizonOriginWorld[0] + ex, 26.2, horizonOriginWorld[2]]);
+    t0South.earth.forEach((start, ei) => {
       list.push({
         id: `hv_in_earth_${ei}`,
         points: generateCatenaryPoints(start, t1North.earth[ei], 1.7, 14),
@@ -560,7 +574,7 @@ export const HvTransmissionCorridorModel: React.FC<{ gridOnline: boolean }> = ({
     });
 
     return list;
-  }, []);
+  }, [horizonTowerSpec]);
 
   return (
     <group>
@@ -574,7 +588,13 @@ export const HvTransmissionCorridorModel: React.FC<{ gridOnline: boolean }> = ({
         ))
       )}
 
-      {/* 4 Multi-Class Steel Lattice Towers */}
+      {/* Horizon Hillside Tower + 4 Multi-Class Steel Lattice Towers */}
+      <LatticeTransmissionTower
+        spec={horizonTowerSpec}
+        steelMat={steelMat}
+        porcelainMat={porcelainMat}
+        gravelMat={gravelMat}
+      />
       {HV_TOWER_SPECS.map((spec) => (
         <LatticeTransmissionTower
           key={spec.id}
@@ -660,25 +680,49 @@ export const SubstationModel: React.FC<{ gridOnline: boolean }> = ({ gridOnline 
         <meshBasicMaterial map={dangerTex} />
       </mesh>
 
-      {/* BAY 1: Incoming North HV Dead-End Gantry (local z = -12 => world Z = +34, y = 10.2m) */}
+      {/* BAY 1: Incoming North HV Open-Lattice Steel Gantry (local z = -12 => world Z = +34, y = 10.2m) */}
       <group position={[0, 0, -12.0]}>
         {[-5.4, 5.4].map((gx, i) => (
           <group key={`ng_${i}`} position={[gx, 0, 0]}>
-            <mesh position={[0, 5.2, 0]} castShadow>
-              <boxGeometry args={[0.45, 10.4, 0.45]} />
-              <primitive object={steelMat} attach="material" />
-            </mesh>
-            {/* Lightning Earth Shield Peak Spire at x=±4.2 */}
+            {/* A-frame double lattice columns */}
+            {[-0.48, 0.48].map((ox, oi) =>
+              [-0.48, 0.48].map((oz, ozi) => (
+                <LatticeBar
+                  key={`c_${oi}_${ozi}`}
+                  from={[ox, 0.28, oz]}
+                  to={[ox * 0.55, 10.4, oz * 0.55]}
+                  thickness={0.11}
+                  material={steelMat}
+                  castShadow
+                />
+              ))
+            )}
+            {[2.5, 5.2, 7.8, 10.2].map((gy, gi) => {
+              const s = 0.48 - (gy / 10.4) * 0.22;
+              return (
+                <React.Fragment key={`g_${gi}`}>
+                  <LatticeBar from={[-s, gy, -s]} to={[s, gy, s]} thickness={0.075} material={steelMat} />
+                  <LatticeBar from={[s, gy, -s]} to={[-s, gy, s]} thickness={0.075} material={steelMat} />
+                </React.Fragment>
+              );
+            })}
+            {/* Lightning Earth Shield Lattice Peak Spire */}
             <mesh position={[gx > 0 ? -1.2 : 1.2, 11.8, 0]} castShadow>
-              <cylinderGeometry args={[0.06, 0.12, 3.2, 6]} />
+              <cylinderGeometry args={[0.05, 0.14, 3.2, 6]} />
               <primitive object={steelMat} attach="material" />
             </mesh>
           </group>
         ))}
-        <mesh position={[0, 10.2, 0]} castShadow>
-          <boxGeometry args={[11.8, 0.42, 0.44]} />
-          <primitive object={steelMat} attach="material" />
-        </mesh>
+        {/* Open-lattice Gantry Cross-Bridge */}
+        <LatticeBar from={[-5.7, 10.0, -0.35]} to={[5.7, 10.0, -0.35]} thickness={0.11} material={steelMat} castShadow />
+        <LatticeBar from={[-5.7, 10.0, 0.35]} to={[5.7, 10.0, 0.35]} thickness={0.11} material={steelMat} castShadow />
+        <LatticeBar from={[-5.7, 10.65, 0]} to={[5.7, 10.65, 0]} thickness={0.11} material={steelMat} castShadow />
+        {[-4.2, -2.1, 0, 2.1, 4.2].map((tx, ti) => (
+          <React.Fragment key={`tb_${ti}`}>
+            <LatticeBar from={[tx, 10.0, -0.35]} to={[tx, 10.65, 0]} thickness={0.07} material={steelMat} />
+            <LatticeBar from={[tx, 10.0, 0.35]} to={[tx, 10.65, 0]} thickness={0.07} material={steelMat} />
+          </React.Fragment>
+        ))}
         {phaseXs.map((px, i) => (
           <group key={`gant_ins_${i}`} position={[px, 10.2, 0]}>
             {/* Dead-end horizontal tension string facing north (-Z) */}
@@ -1202,6 +1246,54 @@ export const WindTurbineModel: React.FC<{
   const copperMat = useMemo(() => getCopperMaterial(), []);
   const signTex = useMemo(() => getSafetySignTexture('WIND 60 kW', 'PROPOSED DESIGN'), []);
 
+  // Tapered aerodynamic turbine blade + red aviation tip cap geometries
+  const { bladeGeo, tipGeo } = useMemo(() => {
+    const bladeShape = new THREE.Shape();
+    bladeShape.moveTo(-0.24, 0);
+    bladeShape.quadraticCurveTo(-0.46, 1.4, -0.34, 4.2);
+    bladeShape.lineTo(-0.18, 6.95);
+    bladeShape.lineTo(0.11, 6.95);
+    bladeShape.lineTo(0.24, 4.2);
+    bladeShape.quadraticCurveTo(0.28, 1.4, 0.2, 0);
+    bladeShape.closePath();
+
+    const mainBlade = new THREE.ExtrudeGeometry(bladeShape, {
+      depth: 0.12,
+      bevelEnabled: true,
+      bevelThickness: 0.04,
+      bevelSize: 0.04,
+      bevelSegments: 2,
+      curveSegments: 10,
+    });
+    mainBlade.translate(0, 1.55, -0.06);
+
+    const tipShape = new THREE.Shape();
+    tipShape.moveTo(-0.18, 6.92);
+    tipShape.lineTo(-0.08, 8.25);
+    tipShape.quadraticCurveTo(0, 8.42, 0.07, 8.25);
+    tipShape.lineTo(0.11, 6.92);
+    tipShape.closePath();
+
+    const redTip = new THREE.ExtrudeGeometry(tipShape, {
+      depth: 0.09,
+      bevelEnabled: true,
+      bevelThickness: 0.025,
+      bevelSize: 0.025,
+      bevelSegments: 2,
+      curveSegments: 6,
+    });
+    redTip.translate(0, 1.55, -0.045);
+
+    return { bladeGeo: mainBlade, tipGeo: redTip };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      bladeGeo.dispose();
+      tipGeo.dispose();
+    };
+  }, [bladeGeo, tipGeo]);
+
   useFrame((_, delta) => {
     if (!rotorRef.current) return;
     const rpm = step.windRotorRpm ?? 0;
@@ -1213,7 +1305,6 @@ export const WindTurbineModel: React.FC<{
 
   const hubHeight = 32.0;
   const windDirDeg = step.windDirectionDeg ?? 115;
-  // Convert meteorological wind-from azimuth (0=N, 90=E, 180=S, 270=W) into nacelle facing yaw
   const nacelleYawRad = -((windDirDeg - 180) * Math.PI) / 180;
   const statusColor =
     step.windStatus === 'Generating'
@@ -1230,7 +1321,7 @@ export const WindTurbineModel: React.FC<{
       </mesh>
 
       <mesh position={[0, 0.42, 0]} receiveShadow castShadow>
-        <cylinderGeometry args={[2.3, 2.7, 0.75, 10]} />
+        <cylinderGeometry args={[2.3, 2.7, 0.75, 12]} />
         <meshStandardMaterial color="#71717A" roughness={0.92} />
       </mesh>
       <mesh position={[0, 0.82, 0]}>
@@ -1277,15 +1368,15 @@ export const WindTurbineModel: React.FC<{
 
       {/* Tapered 3-Section Tubular Steel Tower (32m hub) */}
       <mesh position={[0, 5.8, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[1.0, 1.28, 10.4, 18]} />
+        <cylinderGeometry args={[1.0, 1.28, 10.4, 20]} />
         <primitive object={towerMat} attach="material" />
       </mesh>
       <mesh position={[0, 16.0, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[0.76, 1.0, 10.4, 18]} />
+        <cylinderGeometry args={[0.76, 1.0, 10.4, 20]} />
         <primitive object={towerMat} attach="material" />
       </mesh>
       <mesh position={[0, 26.4, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[0.54, 0.76, 10.6, 18]} />
+        <cylinderGeometry args={[0.54, 0.76, 10.6, 20]} />
         <primitive object={towerMat} attach="material" />
       </mesh>
       <mesh position={[0, 1.85, 1.24]}>
@@ -1294,13 +1385,14 @@ export const WindTurbineModel: React.FC<{
       </mesh>
 
       <group position={[0, hubHeight, 0]} rotation={[0, nacelleYawRad, 0]}>
-        <mesh position={[0, 0, -0.6]} castShadow>
-          <boxGeometry args={[1.8, 1.75, 4.1]} />
-          <meshStandardMaterial color="#F1F5F9" roughness={0.32} metalness={0.2} />
+        {/* Aerodynamic Rounded Nacelle Housing */}
+        <mesh position={[0, 0, -0.65]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+          <capsuleGeometry args={[0.92, 2.7, 8, 16]} />
+          <meshStandardMaterial color="#F8FAFC" roughness={0.28} metalness={0.18} />
         </mesh>
-        <mesh position={[0, 0.1, -2.85]} castShadow>
-          <boxGeometry args={[1.55, 1.45, 0.5]} />
-          <meshStandardMaterial color="#94A3B8" roughness={0.45} metalness={0.4} />
+        <mesh position={[0, 0.1, -2.75]} castShadow>
+          <boxGeometry args={[1.38, 1.2, 0.45]} />
+          <meshStandardMaterial color="#94A3B8" roughness={0.42} metalness={0.4} />
         </mesh>
         <mesh position={[0, 1.02, -2.1]}>
           <cylinderGeometry args={[0.1, 0.12, 0.26, 10]} />
@@ -1315,28 +1407,26 @@ export const WindTurbineModel: React.FC<{
           <meshStandardMaterial color="#38BDF8" roughness={0.3} />
         </mesh>
 
-        <group ref={rotorRef} position={[0, 0, 1.7]}>
-          <mesh position={[0, 0, 0.4]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-            <coneGeometry args={[0.78, 1.45, 16]} />
-            <meshStandardMaterial color="#F8FAFC" roughness={0.28} metalness={0.18} />
+        <group ref={rotorRef} position={[0, 0, 1.65]}>
+          <mesh position={[0, 0, 0.45]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+            <coneGeometry args={[0.82, 1.55, 20]} />
+            <meshStandardMaterial color="#F8FAFC" roughness={0.26} metalness={0.18} />
           </mesh>
-          <mesh position={[0, 0, -0.25]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.78, 0.78, 0.55, 16]} />
+          <mesh position={[0, 0, -0.22]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[0.82, 0.82, 0.52, 20]} />
             <meshStandardMaterial color="#E2E8F0" roughness={0.35} />
           </mesh>
 
           {[0, 1, 2].map((bIdx) => (
             <group key={bIdx} rotation={[0, 0, (bIdx * Math.PI * 2) / 3]}>
-              <mesh position={[0, 1.15, 0]} castShadow>
-                <cylinderGeometry args={[0.22, 0.28, 1.5, 10]} />
+              <mesh position={[0, 1.1, 0]} castShadow>
+                <cylinderGeometry args={[0.23, 0.3, 1.4, 10]} />
                 <meshStandardMaterial color="#E2E8F0" roughness={0.32} />
               </mesh>
-              <mesh position={[0, 5.2, 0.03]} rotation={[0, 0.16, 0]} castShadow>
-                <boxGeometry args={[0.66, 7.2, 0.13]} />
-                <meshStandardMaterial color="#F8FAFC" roughness={0.28} metalness={0.12} />
+              <mesh geometry={bladeGeo} rotation={[0, 0.15, 0]} castShadow>
+                <meshStandardMaterial color="#F8FAFC" roughness={0.24} metalness={0.12} />
               </mesh>
-              <mesh position={[0, 9.15, 0.03]} rotation={[0, 0.16, 0]} castShadow>
-                <boxGeometry args={[0.36, 0.9, 0.08]} />
+              <mesh geometry={tipGeo} rotation={[0, 0.15, 0]} castShadow>
                 <meshStandardMaterial color="#DC2626" roughness={0.35} />
               </mesh>
             </group>
@@ -1360,7 +1450,7 @@ export const SolarPvParkModel: React.FC<{ step: HourlySimulationStep }> = ({ ste
         <boxGeometry args={[38.4, 0.18, 26.4]} />
         <primitive object={gravelMat} attach="material" />
       </mesh>
-      {/* Low perimeter wire-mesh fence posts */}
+      {/* Low perimeter wire-mesh fence panels */}
       {[
         [-19.0, 0, 26.0, 0],
         [19.0, 0, 26.0, 0],
@@ -1378,22 +1468,37 @@ export const SolarPvParkModel: React.FC<{ step: HourlySimulationStep }> = ({ ste
         [-13.5, -6.75, 0, 6.75, 13.5].map((rx, ci) => (
           <group key={`${ri}_${ci}`} position={[rx, 0.18, rz]}>
             {[-1.7, 1.7].map((px, pi) => (
-              <mesh key={pi} position={[px, 0.7, 0]} castShadow>
-                <cylinderGeometry args={[0.08, 0.08, 1.4, 8]} />
-                <primitive object={steelMat} attach="material" />
-              </mesh>
+              <React.Fragment key={pi}>
+                {/* Concrete footing pier */}
+                <mesh position={[px, 0.12, 0]} receiveShadow>
+                  <boxGeometry args={[0.42, 0.24, 0.42]} />
+                  <meshStandardMaterial color="#64748B" roughness={0.9} />
+                </mesh>
+                {/* Vertical galvanized stanchion */}
+                <mesh position={[px, 0.72, 0]} castShadow>
+                  <cylinderGeometry args={[0.075, 0.08, 1.38, 8]} />
+                  <primitive object={steelMat} attach="material" />
+                </mesh>
+                {/* Rear angled brace */}
+                <LatticeBar
+                  from={[px, 0.35, -0.55]}
+                  to={[px, 1.25, 0]}
+                  thickness={0.055}
+                  material={steelMat}
+                />
+              </React.Fragment>
             ))}
             <mesh position={[0, 1.32, 0]} rotation={[0, 0, Math.PI / 2]}>
               <cylinderGeometry args={[0.065, 0.065, 4.4, 8]} />
               <primitive object={steelMat} attach="material" />
             </mesh>
-            <group position={[0, 1.42, 0]} rotation={[0.2, 0, 0]}>
+            <group position={[0, 1.42, 0]} rotation={[0.22, 0, 0]}>
               <mesh castShadow receiveShadow>
-                <boxGeometry args={[5.4, 0.09, 3.4]} />
+                <boxGeometry args={[5.5, 0.09, 3.5]} />
                 <primitive object={steelMat} attach="material" />
               </mesh>
               <mesh position={[0, 0.06, 0]}>
-                <boxGeometry args={[5.2, 0.035, 3.2]} />
+                <boxGeometry args={[5.3, 0.035, 3.3]} />
                 <primitive object={pvMat} attach="material" />
               </mesh>
             </group>
@@ -1407,7 +1512,7 @@ export const SolarPvParkModel: React.FC<{ step: HourlySimulationStep }> = ({ ste
         ))
       )}
 
-      {/* Dual Central Inverter & AC Step-Up Kiosks at north gate (local z = -12 => world Z = 64) */}
+      {/* Dual Central Inverter & AC Step-Up Kiosks at north gate + protective bollards */}
       {[-3.2, 3.2].map((ix, i) => (
         <group key={i} position={[ix, 1.1, -11.6]}>
           <mesh castShadow>
@@ -1420,11 +1525,17 @@ export const SolarPvParkModel: React.FC<{ step: HourlySimulationStep }> = ({ ste
           </mesh>
         </group>
       ))}
+      {[-5.2, 5.2].map((bx, bi) => (
+        <mesh key={bi} position={[bx, 0.55, -12.6]} castShadow>
+          <cylinderGeometry args={[0.08, 0.08, 0.9, 8]} />
+          <meshStandardMaterial color="#EAB308" roughness={0.4} />
+        </mesh>
+      ))}
     </group>
   );
 };
 
-// 7. Containerized LiFePO4 BESS (bess_container at [-44, 0, +24], 18m x 12m yard)
+// 7. Multi-Container LiFePO4 Battery Storage Yard (bess_container at [-44, 0, +24], 18m x 14m yard)
 export const BessFacilityModel: React.FC<{ step: HourlySimulationStep }> = ({ step }) => {
   const containerMat = useMemo(() => getBessContainerMaterial(), []);
   const steelMat = useMemo(() => getGalvanizedSteelMaterial(), []);
@@ -1435,77 +1546,131 @@ export const BessFacilityModel: React.FC<{ step: HourlySimulationStep }> = ({ st
   const isDischarging = step.batteryPowerKw < -0.5;
   const meterColor = isCharging ? '#10B981' : isDischarging ? '#06B6D4' : '#64748B';
 
+  // Two parallel rows of 3 white corrugated ISO battery containers (6 units total)
+  const rowOffsetsZ = [-3.3, 3.3];
+  const colOffsetsX = [-3.4, 1.4, 6.0];
+
   return (
     <group>
+      {/* Gravel Compound Apron + Concrete Equipment Pad */}
       <mesh position={[0, 0.08, 0]} receiveShadow>
-        <boxGeometry args={[16.8, 0.16, 10.8]} />
+        <boxGeometry args={[17.4, 0.16, 13.2]} />
         <primitive object={gravelMat} attach="material" />
       </mesh>
-      <mesh position={[0, 0.22, 0]} receiveShadow>
-        <boxGeometry args={[13.2, 0.28, 5.4]} />
+      <mesh position={[0.4, 0.22, 0]} receiveShadow>
+        <boxGeometry args={[15.8, 0.24, 11.4]} />
         <meshStandardMaterial color="#64748B" roughness={0.92} />
       </mesh>
-      <mesh position={[-3.4, 1.85, 0]} castShadow receiveShadow>
-        <boxGeometry args={[4.2, 3.0, 3.6]} />
-        <primitive object={containerMat} attach="material" />
-      </mesh>
-      <mesh position={[1.4, 1.85, 0]} castShadow receiveShadow>
-        <boxGeometry args={[2.6, 3.0, 3.6]} />
-        <primitive object={containerMat} attach="material" />
-      </mesh>
-      <mesh position={[-0.6, 3.2, 0]} castShadow>
-        <boxGeometry args={[3.0, 0.32, 3.6]} />
-        <primitive object={containerMat} attach="material" />
-      </mesh>
-      <mesh position={[-0.6, 1.85, -1.65]} castShadow>
-        <boxGeometry args={[3.0, 3.0, 0.3]} />
-        <primitive object={containerMat} attach="material" />
-      </mesh>
 
-      {[-1.35, -0.65, 0.05].map((rx, idx) => (
-        <group key={idx} position={[rx, 1.65, 0.1]}>
-          <mesh castShadow>
-            <boxGeometry args={[0.48, 2.3, 1.5]} />
-            <meshStandardMaterial color="#1E293B" roughness={0.45} metalness={0.5} />
-          </mesh>
-          {[-0.75, -0.38, 0, 0.38, 0.75].map((my, mi) => (
-            <mesh key={mi} position={[0, my, 0.77]}>
-              <boxGeometry args={[0.4, 0.24, 0.04]} />
-              <meshStandardMaterial color="#334155" roughness={0.3} />
-            </mesh>
-          ))}
-        </group>
-      ))}
-      <mesh position={[0.62, 1.05, 0.95]}>
-        <cylinderGeometry args={[0.15, 0.15, 1.5, 10]} />
-        <meshStandardMaterial color="#DC2626" roughness={0.35} />
-      </mesh>
-      <mesh position={[-0.6, 1.75, 1.76]}>
-        <planeGeometry args={[2.6, 2.3]} />
-        <meshStandardMaterial color="#93C5FD" transparent opacity={0.18} roughness={0.1} metalness={0.4} />
-      </mesh>
-
-      {[-3.2, 1.0].map((hx, idx) => (
-        <mesh key={idx} position={[hx, 3.62, 0]} castShadow>
-          <boxGeometry args={[1.8, 0.58, 1.9]} />
-          <primitive object={steelMat} attach="material" />
+      {/* Low Perimeter Wire-Mesh Security Fence */}
+      {[
+        [-8.6, 0, 13.0, 0],
+        [8.6, 0, 13.0, 0],
+        [0, -6.5, 17.2, Math.PI / 2],
+        [0, 6.5, 17.2, Math.PI / 2],
+      ].map(([fx, fz, len, ry], i) => (
+        <mesh key={i} position={[fx, 0.9, fz]} rotation={[0, ry, 0]}>
+          <boxGeometry args={[0.06, 1.6, len]} />
+          <meshStandardMaterial color="#64748B" transparent opacity={0.36} metalness={0.6} roughness={0.4} />
         </mesh>
       ))}
 
-      {/* Bidirectional PCS Skid */}
-      <mesh position={[4.5, 1.65, 0]} castShadow>
-        <boxGeometry args={[2.2, 2.6, 3.1]} />
-        <meshStandardMaterial color="#475569" roughness={0.48} metalness={0.5} />
+      {/* Two Parallel Rows of 3 White Corrugated ISO Battery Containers */}
+      {rowOffsetsZ.map((rz, ri) =>
+        colOffsetsX.map((cx, ci) => {
+          const isCutawayBay = ri === 1 && ci === 1;
+          return (
+            <group key={`bess_${ri}_${ci}`} position={[cx, 0.34, rz]}>
+              {isCutawayBay ? (
+                <>
+                  {/* Glazed Cutaway Inspection Container exposing live LiFePO4 battery racks */}
+                  <mesh position={[0, 1.3, -1.08]} castShadow>
+                    <boxGeometry args={[3.9, 2.6, 0.22]} />
+                    <primitive object={containerMat} attach="material" />
+                  </mesh>
+                  <mesh position={[0, 2.48, 0]} castShadow>
+                    <boxGeometry args={[3.9, 0.24, 2.4]} />
+                    <primitive object={containerMat} attach="material" />
+                  </mesh>
+                  {[-0.95, 0, 0.95].map((rx, rxi) => (
+                    <mesh key={rxi} position={[rx, 1.2, 0.05]} castShadow>
+                      <boxGeometry args={[0.55, 2.0, 1.25]} />
+                      <meshStandardMaterial color="#1E293B" roughness={0.45} metalness={0.5} />
+                    </mesh>
+                  ))}
+                  <mesh position={[1.6, 0.9, 0.65]}>
+                    <cylinderGeometry args={[0.14, 0.14, 1.35, 10]} />
+                    <meshStandardMaterial color="#DC2626" roughness={0.35} />
+                  </mesh>
+                  <mesh position={[0, 1.3, 1.18]}>
+                    <planeGeometry args={[3.5, 2.15]} />
+                    <meshStandardMaterial color="#93C5FD" transparent opacity={0.22} roughness={0.1} metalness={0.4} />
+                  </mesh>
+                </>
+              ) : (
+                <mesh position={[0, 1.3, 0]} castShadow receiveShadow>
+                  <boxGeometry args={[3.9, 2.6, 2.4]} />
+                  <primitive object={containerMat} attach="material" />
+                </mesh>
+              )}
+              {/* Side Hazard & Vent Louvres */}
+              <mesh position={[0, 1.35, 1.22]}>
+                <boxGeometry args={[1.1, 0.48, 0.03]} />
+                <meshStandardMaterial color="#334155" roughness={0.55} />
+              </mesh>
+              {/* Dual Rooftop HVAC Thermal Chiller Units */}
+              {[-0.95, 0.95].map((hx, hi) => (
+                <mesh key={hi} position={[hx, 2.86, 0]} castShadow>
+                  <boxGeometry args={[1.25, 0.48, 1.45]} />
+                  <primitive object={steelMat} attach="material" />
+                </mesh>
+              ))}
+            </group>
+          );
+        })
+      )}
+
+      {/* Overhead Orange/Steel DC & AC Cable Tray Bridges Linking Rows to PCS */}
+      {[-3.4, 1.4].map((tx, ti) => (
+        <mesh key={`tray_${ti}`} position={[tx, 3.0, 0]} castShadow>
+          <boxGeometry args={[0.42, 0.12, 5.2]} />
+          <meshStandardMaterial color="#EA580C" roughness={0.45} metalness={0.35} />
+        </mesh>
+      ))}
+      <mesh position={[-0.6, 2.95, 0]} castShadow>
+        <boxGeometry args={[11.4, 0.14, 0.48]} />
+        <meshStandardMaterial color="#EA580C" roughness={0.45} metalness={0.35} />
       </mesh>
-      <mesh position={[4.5, 1.85, 1.58]}>
-        <boxGeometry args={[1.5, 0.36, 0.04]} />
-        <meshStandardMaterial color="#0F172A" roughness={0.3} />
-      </mesh>
-      <mesh position={[4.5 - (1.36 * (1 - socRatio)) / 2, 1.85, 1.61]}>
-        <boxGeometry args={[1.36 * socRatio, 0.2, 0.04]} />
-        <meshStandardMaterial color={meterColor} emissive={meterColor} emissiveIntensity={0.9} />
-      </mesh>
-      <mesh position={[5.7, 0.72, 1.3]}>
+
+      {/* West-Edge Bidirectional PCS Inverter & Switchgear Skid (aligns with gen_bess_pcs at [-52.4, 2.8, 24]) */}
+      <group position={[-7.2, 0.34, 0]}>
+        <mesh position={[0, 1.45, 0]} castShadow receiveShadow>
+          <boxGeometry args={[2.3, 2.8, 4.6]} />
+          <meshStandardMaterial color="#475569" roughness={0.45} metalness={0.5} />
+        </mesh>
+        <mesh position={[0, 1.75, 2.33]}>
+          <boxGeometry args={[1.55, 0.4, 0.04]} />
+          <meshStandardMaterial color="#0F172A" roughness={0.3} />
+        </mesh>
+        <mesh position={[-(1.4 * (1 - socRatio)) / 2, 1.75, 2.36]}>
+          <boxGeometry args={[1.4 * socRatio, 0.22, 0.04]} />
+          <meshStandardMaterial color={meterColor} emissive={meterColor} emissiveIntensity={0.95} />
+        </mesh>
+      </group>
+
+      {/* Corner Yellow Safety Bollards + Copper Ground Rod */}
+      {[
+        [-8.0, -5.8],
+        [8.0, -5.8],
+        [-8.0, 5.8],
+        [8.0, 5.8],
+      ].map(([bx, bz], i) => (
+        <mesh key={i} position={[bx, 0.65, bz]} castShadow>
+          <cylinderGeometry args={[0.08, 0.08, 0.9, 8]} />
+          <meshStandardMaterial color="#EAB308" roughness={0.4} />
+        </mesh>
+      ))}
+      <mesh position={[7.4, 0.72, 1.3]}>
         <boxGeometry args={[0.06, 1.05, 0.06]} />
         <primitive object={copperMat} attach="material" />
       </mesh>
@@ -1513,17 +1678,51 @@ export const BessFacilityModel: React.FC<{ step: HourlySimulationStep }> = ({ st
   );
 };
 
-// 8. Central AI Microgrid Control Station (control_centre at [-22, 0, -22], 14m x 12m compound)
+// Lightweight parked white fleet SUV / service pickup inside Control Centre courtyard
+const ServiceFleetVehicle: React.FC<{
+  position: [number, number, number];
+  rotationY?: number;
+  color?: string;
+}> = ({ position, rotationY = 0, color = '#F8FAFC' }) => (
+  <group position={position} rotation={[0, rotationY, 0]}>
+    <mesh position={[0, 0.48, 0]} castShadow>
+      <boxGeometry args={[1.7, 0.54, 3.85]} />
+      <meshStandardMaterial color={color} roughness={0.32} metalness={0.38} />
+    </mesh>
+    <mesh position={[0, 0.96, -0.15]} castShadow>
+      <boxGeometry args={[1.5, 0.5, 2.15]} />
+      <meshStandardMaterial color={color} roughness={0.34} metalness={0.35} />
+    </mesh>
+    <mesh position={[0, 0.98, -0.15]}>
+      <boxGeometry args={[1.54, 0.34, 2.2]} />
+      <meshStandardMaterial color="#1E293B" roughness={0.14} metalness={0.55} />
+    </mesh>
+    {[
+      [-0.78, 0.28, 1.15],
+      [0.78, 0.28, 1.15],
+      [-0.78, 0.28, -1.15],
+      [0.78, 0.28, -1.15],
+    ].map(([wx, wy, wz], i) => (
+      <mesh key={i} position={[wx, wy, wz]} rotation={[0, 0, Math.PI / 2]} castShadow>
+        <cylinderGeometry args={[0.27, 0.27, 0.2, 10]} />
+        <meshStandardMaterial color="#111827" roughness={0.85} />
+      </mesh>
+    ))}
+  </group>
+);
+
+// 8. G+1 (2-Storey) Central AI Microgrid Control Station + Service Courtyard (control_centre at [-22, 0, -22], 20m x 16m compound)
 export const ControlCentreModel: React.FC<{
   step: HourlySimulationStep;
   isPowered: boolean;
   gridOnline: boolean;
 }> = ({ step, isPowered, gridOnline }) => {
-  const stuccoMat = useMemo(() => getStuccoMaterial('#CBD5E1'), []);
+  const stuccoMat = useMemo(() => getStuccoMaterial('#F1F5F9'), []);
+  const trimMat = useMemo(() => getStuccoMaterial('#CBD5E1'), []);
   const steelMat = useMemo(() => getGalvanizedSteelMaterial(), []);
   const copperMat = useMemo(() => getCopperMaterial(), []);
   const gravelMat = useMemo(() => getGravelPadMaterial(), []);
-  const signTex = useMemo(() => getSafetySignTexture('AI-EMS CONTROL', 'SCADA & PROTECTION'), []);
+  const signTex = useMemo(() => getSafetySignTexture('AI-EMS CONTROL', 'SCADA & DISPATCH HQ'), []);
 
   const { scadaCanvas, scadaTexture } = useMemo(() => {
     const canvas = document.createElement('canvas');
@@ -1556,149 +1755,239 @@ export const ControlCentreModel: React.FC<{
 
   return (
     <group>
-      {/* Compound Gravel Apron */}
+      {/* Compound Gravel & Paved Courtyard Apron (19.4m x 15.4m inside 20x16 footprint) */}
       <mesh position={[0, 0.07, 0]} receiveShadow>
-        <boxGeometry args={[13.2, 0.14, 11.2]} />
+        <boxGeometry args={[19.4, 0.14, 15.4]} />
         <primitive object={gravelMat} attach="material" />
       </mesh>
-      {/* Concrete Plinth Foundation */}
-      <mesh position={[0, 0.2, 0]} receiveShadow>
-        <boxGeometry args={[10.4, 0.28, 8.6]} />
-        <meshStandardMaterial color="#64748B" roughness={0.92} />
+      {/* Front Paved Service Parking Courtyard */}
+      <mesh position={[0, 0.15, 4.0]} receiveShadow>
+        <boxGeometry args={[18.2, 0.08, 6.4]} />
+        <meshStandardMaterial color="#334155" roughness={0.86} />
       </mesh>
-      <mesh position={[0, 0.38, 0]} receiveShadow>
-        <boxGeometry args={[9.2, 0.08, 7.6]} />
-        <meshStandardMaterial color="#1E293B" roughness={0.65} />
-      </mesh>
-
-      <mesh position={[0, 2.25, -3.75]} castShadow receiveShadow>
-        <boxGeometry args={[9.6, 3.8, 0.32]} />
-        <primitive object={stuccoMat} attach="material" />
-      </mesh>
-      <mesh position={[-4.65, 2.25, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.32, 3.8, 7.8]} />
-        <primitive object={stuccoMat} attach="material" />
-      </mesh>
-      <mesh position={[4.65, 2.25, -1.9]} castShadow receiveShadow>
-        <boxGeometry args={[0.32, 3.8, 4.0]} />
-        <primitive object={stuccoMat} attach="material" />
-      </mesh>
-      {[-4.65, -1.5, 1.5, 4.65].map((cx, i) => (
-        <mesh key={i} position={[cx, 2.25, 3.75]} castShadow>
-          <boxGeometry args={[0.3, 3.8, 0.3]} />
-          <meshStandardMaterial color="#475569" roughness={0.6} />
+      {/* Painted Parking Bay Stripes */}
+      {[-5.5, -3.0, -0.5, 2.0].map((px, pi) => (
+        <mesh key={pi} position={[px, 0.2, 4.9]}>
+          <boxGeometry args={[0.1, 0.01, 3.8]} />
+          <meshStandardMaterial color="#E2E8F0" roughness={0.6} />
         </mesh>
       ))}
-      <mesh position={[0, 0.72, 3.75]} castShadow>
-        <boxGeometry args={[9.3, 0.75, 0.28]} />
-        <primitive object={stuccoMat} attach="material" />
+      {/* Parked White Utility Service Fleet SUVs */}
+      <ServiceFleetVehicle position={[-4.25, 0.2, 5.0]} color="#F8FAFC" />
+      <ServiceFleetVehicle position={[-1.75, 0.2, 5.0]} color="#F1F5F9" />
+      <ServiceFleetVehicle position={[0.75, 0.2, 5.0]} color="#E2E8F0" />
+
+      {/* Low Concrete Perimeter Compound Wall with Open Front Entrance */}
+      <mesh position={[0, 0.8, -7.6]} castShadow receiveShadow>
+        <boxGeometry args={[19.4, 1.6, 0.24]} />
+        <primitive object={trimMat} attach="material" />
+      </mesh>
+      <mesh position={[-9.6, 0.8, 0]} castShadow receiveShadow>
+        <boxGeometry args={[0.24, 1.6, 15.4]} />
+        <primitive object={trimMat} attach="material" />
+      </mesh>
+      <mesh position={[9.6, 0.8, 0]} castShadow receiveShadow>
+        <boxGeometry args={[0.24, 1.6, 15.4]} />
+        <primitive object={trimMat} attach="material" />
+      </mesh>
+      <mesh position={[-6.4, 0.8, 7.6]} castShadow receiveShadow>
+        <boxGeometry args={[6.6, 1.6, 0.24]} />
+        <primitive object={trimMat} attach="material" />
+      </mesh>
+      <mesh position={[6.4, 0.8, 7.6]} castShadow receiveShadow>
+        <boxGeometry args={[6.6, 1.6, 0.24]} />
+        <primitive object={trimMat} attach="material" />
       </mesh>
 
-      <mesh position={[0, 4.3, 0]} castShadow receiveShadow>
-        <boxGeometry args={[10.2, 0.34, 8.4]} />
-        <meshStandardMaterial color="#334155" roughness={0.5} metalness={0.35} />
-      </mesh>
+      {/* Main 2-Storey (G+1) Control Building shifted cleanly to north half (z = -2.4) */}
+      <group position={[0, 0, -2.4]}>
+        {/* Concrete Plinth Foundation */}
+        <mesh position={[0, 0.2, 0]} receiveShadow>
+          <boxGeometry args={[14.4, 0.32, 8.6]} />
+          <meshStandardMaterial color="#64748B" roughness={0.92} />
+        </mesh>
+        <mesh position={[0, 0.4, 0]} receiveShadow>
+          <boxGeometry args={[13.2, 0.08, 7.6]} />
+          <meshStandardMaterial color="#1E293B" roughness={0.65} />
+        </mesh>
 
-      {/* Live SCADA Wall Screen */}
-      <mesh position={[0.2, 2.4, -3.5]}>
-        <boxGeometry args={[5.0, 2.45, 0.14]} />
-        <meshStandardMaterial color="#0F172A" roughness={0.35} />
-      </mesh>
-      <mesh position={[0.2, 2.4, -3.4]}>
-        <planeGeometry args={[4.7, 2.2]} />
-        <meshBasicMaterial map={scadaTexture} />
-      </mesh>
-
-      {[-1.15, 1.55].map((dx, i) => (
-        <group key={`desk_${i}`} position={[dx, 0.42, -0.65]}>
-          <mesh position={[0, 0.75, 0]} castShadow>
-            <boxGeometry args={[1.9, 0.08, 0.88]} />
-            <meshStandardMaterial color="#CBD5E1" roughness={0.45} />
+        {/* Ground Floor Structural Walls (Cutaway Front Curtain Wall showing SCADA room) */}
+        <mesh position={[0, 2.25, -3.75]} castShadow receiveShadow>
+          <boxGeometry args={[13.6, 3.7, 0.32]} />
+          <primitive object={stuccoMat} attach="material" />
+        </mesh>
+        <mesh position={[-6.65, 2.25, 0]} castShadow receiveShadow>
+          <boxGeometry args={[0.32, 3.7, 7.8]} />
+          <primitive object={stuccoMat} attach="material" />
+        </mesh>
+        <mesh position={[6.65, 2.25, -1.9]} castShadow receiveShadow>
+          <boxGeometry args={[0.32, 3.7, 4.0]} />
+          <primitive object={stuccoMat} attach="material" />
+        </mesh>
+        {[-6.65, -2.2, 2.2, 6.65].map((cx, i) => (
+          <mesh key={i} position={[cx, 2.25, 3.75]} castShadow>
+            <boxGeometry args={[0.32, 3.7, 0.32]} />
+            <meshStandardMaterial color="#475569" roughness={0.55} />
           </mesh>
-          {[-0.82, 0.82].map((lx, li) => (
-            <mesh key={li} position={[lx, 0.38, 0]}>
-              <boxGeometry args={[0.08, 0.72, 0.72]} />
-              <meshStandardMaterial color="#475569" roughness={0.5} />
+        ))}
+        <mesh position={[0, 0.72, 3.75]} castShadow>
+          <boxGeometry args={[13.3, 0.72, 0.28]} />
+          <primitive object={stuccoMat} attach="material" />
+        </mesh>
+
+        {/* Cantilevered Entry Canopy over Ground Lobby */}
+        <mesh position={[0, 3.9, 4.55]} castShadow>
+          <boxGeometry args={[6.4, 0.22, 1.65]} />
+          <meshStandardMaterial color="#1E3A8A" roughness={0.38} metalness={0.35} />
+        </mesh>
+
+        {/* Live SCADA Wall Screen */}
+        <mesh position={[0.2, 2.4, -3.5]}>
+          <boxGeometry args={[5.4, 2.45, 0.14]} />
+          <meshStandardMaterial color="#0F172A" roughness={0.35} />
+        </mesh>
+        <mesh position={[0.2, 2.4, -3.4]}>
+          <planeGeometry args={[5.1, 2.2]} />
+          <meshBasicMaterial map={scadaTexture} />
+        </mesh>
+
+        {/* Operator Desks & Monitors */}
+        {[-1.5, 1.7].map((dx, i) => (
+          <group key={`desk_${i}`} position={[dx, 0.44, -0.65]}>
+            <mesh position={[0, 0.75, 0]} castShadow>
+              <boxGeometry args={[1.9, 0.08, 0.88]} />
+              <meshStandardMaterial color="#CBD5E1" roughness={0.45} />
             </mesh>
-          ))}
-          {[-0.44, 0.44].map((mx, mi) => (
-            <mesh key={mi} position={[mx, 1.08, -0.18]}>
-              <boxGeometry args={[0.66, 0.44, 0.05]} />
-              <meshStandardMaterial color="#0EA5E9" emissive="#0284C7" emissiveIntensity={0.7} />
-            </mesh>
-          ))}
-          <mesh position={[0, 0.55, 0.78]}>
-            <boxGeometry args={[0.54, 0.72, 0.48]} />
-            <meshStandardMaterial color="#0F172A" roughness={0.6} />
-          </mesh>
-        </group>
-      ))}
+            {[-0.44, 0.44].map((mx, mi) => (
+              <mesh key={mi} position={[mx, 1.08, -0.18]}>
+                <boxGeometry args={[0.66, 0.44, 0.05]} />
+                <meshStandardMaterial color="#0EA5E9" emissive="#0284C7" emissiveIntensity={0.7} />
+              </mesh>
+            ))}
+          </group>
+        ))}
 
-      {[-3.75, -2.75].map((rx, i) => (
-        <group key={`rack_${i}`} position={[rx, 1.52, -2.55]}>
-          <mesh castShadow>
-            <boxGeometry args={[0.8, 2.25, 0.98]} />
-            <meshStandardMaterial color="#0F172A" roughness={0.38} metalness={0.55} />
-          </mesh>
-          {[-0.6, -0.2, 0.2, 0.6].map((ly, li) => (
-            <mesh key={li} position={[0, ly, 0.5]}>
-              <boxGeometry args={[0.58, 0.07, 0.03]} />
+        {/* AI Dispatch Server Racks & Protection Relay Cabinets */}
+        {[-4.9, -3.9].map((rx, i) => (
+          <group key={`rack_${i}`} position={[rx, 1.52, -2.55]}>
+            <mesh castShadow>
+              <boxGeometry args={[0.8, 2.25, 0.98]} />
+              <meshStandardMaterial color="#0F172A" roughness={0.38} metalness={0.55} />
+            </mesh>
+            {[-0.6, -0.2, 0.2, 0.6].map((ly, li) => (
+              <mesh key={li} position={[0, ly, 0.5]}>
+                <boxGeometry args={[0.58, 0.07, 0.03]} />
+                <meshStandardMaterial
+                  color={li % 2 === 0 ? '#22D3EE' : '#10B981'}
+                  emissive={li % 2 === 0 ? '#22D3EE' : '#10B981'}
+                  emissiveIntensity={0.85}
+                />
+              </mesh>
+            ))}
+          </group>
+        ))}
+        {[4.2, 5.1].map((px, i) => (
+          <group key={`rel_${i}`} position={[px, 1.46, -2.4]}>
+            <mesh castShadow>
+              <boxGeometry args={[0.7, 2.15, 0.88]} />
+              <meshStandardMaterial color="#334155" roughness={0.45} metalness={0.4} />
+            </mesh>
+            <mesh position={[0, 0.5, 0.45]}>
+              <boxGeometry args={[0.4, 0.16, 0.03]} />
               <meshStandardMaterial
-                color={li % 2 === 0 ? '#22D3EE' : '#10B981'}
-                emissive={li % 2 === 0 ? '#22D3EE' : '#10B981'}
-                emissiveIntensity={0.85}
+                color={gridOnline ? '#10B981' : isPowered ? '#F59E0B' : '#EF4444'}
+                emissive={gridOnline ? '#10B981' : isPowered ? '#F59E0B' : '#EF4444'}
+                emissiveIntensity={0.95}
               />
             </mesh>
-          ))}
-        </group>
-      ))}
+          </group>
+        ))}
 
-      {[3.2, 4.0].map((px, i) => (
-        <group key={`rel_${i}`} position={[px, 1.46, -2.4]}>
-          <mesh castShadow>
-            <boxGeometry args={[0.7, 2.15, 0.88]} />
-            <meshStandardMaterial color="#334155" roughness={0.45} metalness={0.4} />
+        {/* Ground-Floor Glazing */}
+        <mesh position={[0, 2.45, 3.75]}>
+          <planeGeometry args={[12.8, 2.8]} />
+          <meshStandardMaterial color="#BAE6FD" transparent opacity={0.14} roughness={0.08} metalness={0.35} />
+        </mesh>
+        <mesh position={[6.65, 2.45, 1.85]} rotation={[0, Math.PI / 2, 0]}>
+          <planeGeometry args={[3.6, 2.8]} />
+          <meshStandardMaterial color="#BAE6FD" transparent opacity={0.14} roughness={0.08} metalness={0.35} />
+        </mesh>
+
+        {/* First-to-Second Floor Concrete Slab Belt */}
+        <mesh position={[0, 4.2, 0]} castShadow receiveShadow>
+          <boxGeometry args={[14.2, 0.36, 8.4]} />
+          <meshStandardMaterial color="#94A3B8" roughness={0.65} />
+        </mesh>
+
+        {/* Second Floor (G+1) Modern White Concrete + Blue Curtain-Wall Glazing */}
+        <mesh position={[0, 5.75, 0]} castShadow receiveShadow>
+          <boxGeometry args={[13.6, 2.85, 7.8]} />
+          <primitive object={stuccoMat} attach="material" />
+        </mesh>
+        {/* Front & Side Blue Curtain-Wall Glass Band */}
+        <mesh position={[0, 5.75, 3.92]}>
+          <boxGeometry args={[11.2, 1.95, 0.08]} />
+          <meshStandardMaterial
+            color="#0EA5E9"
+            emissive={isPowered ? '#38BDF8' : '#000000'}
+            emissiveIntensity={isPowered ? 0.18 : 0}
+            roughness={0.12}
+            metalness={0.62}
+          />
+        </mesh>
+        {[-3.6, 0, 3.6].map((mx, mi) => (
+          <mesh key={`ufm_${mi}`} position={[mx, 5.75, 3.97]}>
+            <boxGeometry args={[0.16, 2.02, 0.08]} />
+            <primitive object={stuccoMat} attach="material" />
           </mesh>
-          <mesh position={[0, 0.5, 0.45]}>
-            <boxGeometry args={[0.4, 0.16, 0.03]} />
+        ))}
+        {[-6.82, 6.82].map((sx, si) => (
+          <mesh key={`side_g_${si}`} position={[sx, 5.75, 0]}>
+            <boxGeometry args={[0.08, 1.85, 5.6]} />
             <meshStandardMaterial
-              color={gridOnline ? '#10B981' : isPowered ? '#F59E0B' : '#EF4444'}
-              emissive={gridOnline ? '#10B981' : isPowered ? '#F59E0B' : '#EF4444'}
-              emissiveIntensity={0.95}
+              color="#0EA5E9"
+              emissive={isPowered ? '#38BDF8' : '#000000'}
+              emissiveIntensity={isPowered ? 0.16 : 0}
+              roughness={0.12}
+              metalness={0.62}
             />
           </mesh>
-        </group>
-      ))}
+        ))}
 
-      <mesh position={[0, 2.45, 3.75]}>
-        <planeGeometry args={[8.9, 2.8]} />
-        <meshStandardMaterial color="#BAE6FD" transparent opacity={0.14} roughness={0.08} metalness={0.35} />
-      </mesh>
-      <mesh position={[4.65, 2.45, 1.85]} rotation={[0, Math.PI / 2, 0]}>
-        <planeGeometry args={[3.6, 2.8]} />
-        <meshStandardMaterial color="#BAE6FD" transparent opacity={0.14} roughness={0.08} metalness={0.35} />
-      </mesh>
+        {/* Rooftop Parapet Slab + Rooftop SCADA Lattice Comms Mast */}
+        <mesh position={[0, 7.32, 0]} castShadow receiveShadow>
+          <boxGeometry args={[14.4, 0.38, 8.6]} />
+          <meshStandardMaterial color="#475569" roughness={0.5} metalness={0.35} />
+        </mesh>
+        <mesh position={[0, 7.72, 0]} castShadow>
+          <boxGeometry args={[14.2, 0.45, 8.4]} />
+          <primitive object={stuccoMat} attach="material" />
+        </mesh>
 
-      <mesh position={[-3.0, 1.4, 3.92]}>
-        <planeGeometry args={[1.6, 0.78]} />
-        <meshBasicMaterial map={signTex} />
-      </mesh>
-      <mesh position={[4.82, 0.68, 2.6]}>
-        <boxGeometry args={[0.06, 1.05, 0.06]} />
-        <primitive object={copperMat} attach="material" />
-      </mesh>
-      <mesh position={[2.2, 5.9, -1.2]} castShadow>
-        <cylinderGeometry args={[0.1, 0.15, 3.2, 8]} />
-        <primitive object={steelMat} attach="material" />
-      </mesh>
-      <mesh position={[2.2, 6.65, -0.9]} rotation={[0.45, 0, 0]}>
-        <cylinderGeometry args={[0.62, 0.16, 0.26, 16]} />
-        <meshStandardMaterial color="#E2E8F0" metalness={0.45} roughness={0.3} />
-      </mesh>
-      <mesh position={[2.2, 7.65, -1.2]}>
-        <sphereGeometry args={[0.13, 8, 8]} />
-        <meshStandardMaterial color="#22D3EE" emissive="#22D3EE" emissiveIntensity={1.0} />
-      </mesh>
+        {/* Tall Rooftop SCADA Telemetry Mast + Radar Dish + Beacon */}
+        <mesh position={[3.2, 9.25, -1.2]} castShadow>
+          <cylinderGeometry args={[0.11, 0.18, 3.8, 8]} />
+          <primitive object={steelMat} attach="material" />
+        </mesh>
+        <mesh position={[3.2, 9.8, -0.85]} rotation={[0.45, 0, 0]}>
+          <cylinderGeometry args={[0.68, 0.18, 0.28, 16]} />
+          <meshStandardMaterial color="#E2E8F0" metalness={0.45} roughness={0.3} />
+        </mesh>
+        <mesh position={[3.2, 11.2, -1.2]}>
+          <sphereGeometry args={[0.15, 10, 10]} />
+          <meshStandardMaterial color="#22D3EE" emissive="#22D3EE" emissiveIntensity={1.1} />
+        </mesh>
+
+        {/* Safety Sign & Grounding */}
+        <mesh position={[-4.2, 1.5, 3.92]}>
+          <planeGeometry args={[1.9, 0.88]} />
+          <meshBasicMaterial map={signTex} />
+        </mesh>
+        <mesh position={[6.82, 0.68, 2.6]}>
+          <boxGeometry args={[0.06, 1.05, 0.06]} />
+          <primitive object={copperMat} attach="material" />
+        </mesh>
+      </group>
     </group>
   );
 };
