@@ -1,0 +1,893 @@
+import React, { Component, useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { Canvas, ThreeEvent, useFrame, useThree } from '@react-three/fiber';
+import { Line, OrbitControls } from '@react-three/drei';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { Sky } from 'three/addons/objects/Sky.js';
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import { DEFAULT_SIMULATION_PARAMS } from '../../data/adamaDefaults';
+import { getConnectedAssetIds } from '../../engine/networkTopology';
+import {
+  DistributionTraceResult,
+  buildDistributionNetwork,
+  isDistributionSelectionId,
+  traceDistributionSelection,
+} from '../../engine/distributionNetwork';
+import {
+  HourlySimulationStep,
+  ImportedGeoFeature,
+  MicrogridAsset,
+  SimulationParams,
+} from '../../types/microgrid';
+import { AdamaEnvironment } from './AdamaEnvironment';
+import { Asset3DModel, LAYER_CLASS_COLORS } from './AdamaStructures';
+import { OverheadDistributionNetwork } from './ElectricalEquipment';
+import {
+  ConventionalCityGridModel,
+  EthiopianUrbanDistricts,
+  PointOfCommonCouplingModel,
+} from './EthiopianUrbanDistricts';
+import { PCC_INTERTIE_SPEC } from '../../engine/urbanCityLayout';
+import {
+  CommunicationNetworkOverlay,
+  EnergyFlowParticles,
+  FLOW_COLORS,
+} from './EnergyFlowParticles';
+
+class WebGLErrorBoundary extends Component<
+  { children: React.ReactNode },
+  { error: string | null }
+> {
+  state: { error: string | null } = { error: null };
+  static getDerivedStateFromError(err: Error) {
+    return { error: err?.message || 'WebGL initialization failed' };
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="w-full h-full flex flex-col items-center justify-center bg-[#090D16] text-slate-300 p-6 text-center">
+          <p className="text-sm font-semibold text-amber-300 mb-1">3D WebGL Viewport Unavailable</p>
+          <p className="text-xs text-slate-400 max-w-md mb-3">{this.state.error}</p>
+          <button
+            type="button"
+            onClick={() => this.setState({ error: null })}
+            className="px-4 py-2 text-xs font-medium bg-cyan-600 hover:bg-cyan-500 text-white rounded"
+          >
+            Retry 3D Initialization
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+export type CameraModeId =
+  | 'aerial'
+  | 'overview'
+  | 'topdown'
+  | 'street'
+  | 'apartments'
+  | 'real_estate'
+  | 'pcc'
+  | 'transmission'
+  | 'substation'
+  | 'pole_tx'
+  | 'electrical'
+  | 'renewables'
+  | 'ai_control'
+  | 'underground';
+
+const CAMERA_MODES: Record<
+  CameraModeId,
+  { pos: [number, number, number]; target: [number, number, number]; label: string }
+> = {
+  aerial: { pos: [-158, 122, 206], target: [-6, 2, -6], label: 'Wide Aerial' },
+  overview: { pos: [165, 134, 210], target: [-6, 2, -4], label: 'High Overview' },
+  topdown: { pos: [-8, 365, 14], target: [-8, 0, -4], label: 'Top-Down Plan' },
+  street: { pos: [-2.4, 2.0, 34], target: [-2.4, 3.2, -16], label: 'Street Walk' },
+  apartments: { pos: [10, 44, -76], target: [10, 9, -138], label: 'Apartments' },
+  real_estate: { pos: [54, 36, 82], target: [62, 4, 132], label: 'Real Estate' },
+  pcc: { pos: [-74, 15, 58], target: [-87.5, 4.5, 44], label: 'PCC Intertie' },
+  transmission: { pos: [-62, 34, 48], target: [-112, 14, -36], label: 'TX Corridor' },
+  substation: { pos: [-78, 22, 74], target: [-112, 4.5, 44], label: 'Substation' },
+  pole_tx: { pos: [2.5, 7.6, 21.5], target: [10, 5.2, 10], label: 'Pole Tx T2' },
+  electrical: { pos: [-45, 76, 112], target: [-8, 2, 0], label: 'Distribution' },
+  renewables: { pos: [-88, 48, 128], target: [8, 8, -4], label: 'Renewables' },
+  ai_control: { pos: [-22, 2.9, -10.5], target: [-22, 2.3, -22], label: 'AI Control' },
+  underground: { pos: [-58, 58, 92], target: [-18, -1, 10], label: 'Underground' },
+};
+
+const detectSoftwareWebGL = (): boolean => {
+  if (typeof document === 'undefined') return false;
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return false;
+  }
+};
+
+const _forward = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _move = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+
+const SceneEnvironmentAndRig: React.FC<{
+  step: HourlySimulationStep;
+  cloudCoverPct: number;
+  isSoftwareGl: boolean;
+  cameraMode: CameraModeId;
+  modeVersion: number;
+  isPlaying: boolean;
+  darkBackdrop: boolean;
+}> = ({ step, cloudCoverPct, isSoftwareGl, cameraMode, modeVersion, isPlaying, darkBackdrop }) => {
+  const { gl, scene, camera, invalidate } = useThree();
+  const controlsRef = useRef<OrbitControlsImpl>(null);
+  const transitioningRef = useRef(false);
+  const desiredPosRef = useRef(new THREE.Vector3(...CAMERA_MODES.aerial.pos));
+  const desiredTargetRef = useRef(new THREE.Vector3(...CAMERA_MODES.aerial.target));
+  const keysPressedRef = useRef<Set<string>>(new Set());
+
+  // RoomEnvironment PMREM IBL
+  useEffect(() => {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+    scene.environmentIntensity = 0.72;
+    pmrem.dispose();
+    return () => {
+      envTex.dispose();
+    };
+  }, [gl, scene]);
+
+  // Procedural Sky Dome for daylight Ethiopian Rift-Valley sky
+  const skyObj = useMemo(() => {
+    const s = new Sky();
+    s.scale.setScalar(4500);
+    const u = s.material.uniforms;
+    u['turbidity'].value = 4.2;
+    u['rayleigh'].value = 1.45;
+    u['mieCoefficient'].value = 0.005;
+    u['mieDirectionalG'].value = 0.82;
+    return s;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      skyObj.geometry.dispose();
+      skyObj.material.dispose();
+    };
+  }, [skyObj]);
+
+  const hour = step.hourOfDay;
+  const isDay = hour >= 6 && hour <= 18;
+  const sunPhase = isDay ? ((hour - 6) / 12) * Math.PI : Math.PI / 2;
+  const sunX = -Math.cos(sunPhase) * 145;
+  const sunY = isDay ? Math.max(14, Math.sin(sunPhase) * 135) : 35;
+  const sunZ = 62;
+
+  useEffect(() => {
+    const u = skyObj.material.uniforms;
+    u['sunPosition'].value.set(sunX, sunY, sunZ);
+    u['turbidity'].value = 3.5 + (cloudCoverPct / 100) * 6.5;
+  }, [skyObj, sunX, sunY, sunZ, cloudCoverPct]);
+
+  // WASD / Arrow movement in Street Walk mode
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      const k = e.key.toLowerCase();
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+        keysPressedRef.current.add(k);
+        invalidate();
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysPressedRef.current.delete(e.key.toLowerCase());
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [invalidate]);
+
+  // Software WebGL redraw pacing
+  useEffect(() => {
+    if (!isSoftwareGl) return;
+    invalidate();
+    const intervalMs = isPlaying ? 150 : 650;
+    const timer = window.setInterval(() => {
+      invalidate();
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [isSoftwareGl, isPlaying, invalidate, step.hourIndex]);
+
+  useEffect(() => {
+    if (modeVersion === 0) return;
+    const preset = CAMERA_MODES[cameraMode];
+    desiredPosRef.current.set(...preset.pos);
+    desiredTargetRef.current.set(...preset.target);
+    if (
+      controlsRef.current &&
+      (isSoftwareGl || cameraMode === 'street' || cameraMode === 'ai_control' || cameraMode === 'pole_tx' || cameraMode === 'pcc')
+    ) {
+      camera.position.copy(desiredPosRef.current);
+      controlsRef.current.target.copy(desiredTargetRef.current);
+      controlsRef.current.update();
+      transitioningRef.current = false;
+    } else {
+      transitioningRef.current = true;
+    }
+    invalidate();
+  }, [cameraMode, modeVersion, invalidate, isSoftwareGl, camera]);
+
+  useFrame((_, delta) => {
+    if (!controlsRef.current) return;
+    const dt = Math.min(delta, 0.05);
+
+    if (transitioningRef.current) {
+      const alpha = 1 - Math.exp(-8 * dt);
+      camera.position.lerp(desiredPosRef.current, alpha);
+      controlsRef.current.target.lerp(desiredTargetRef.current, alpha);
+      controlsRef.current.update();
+      if (
+        camera.position.distanceTo(desiredPosRef.current) < 0.28 &&
+        controlsRef.current.target.distanceTo(desiredTargetRef.current) < 0.25
+      ) {
+        transitioningRef.current = false;
+      } else {
+        invalidate();
+      }
+    }
+
+    const keys = keysPressedRef.current;
+    if (keys.size > 0) {
+      camera.getWorldDirection(_forward);
+      _forward.y = 0;
+      if (_forward.lengthSq() > 0.0001) _forward.normalize();
+      _right.crossVectors(_forward, _up).normalize();
+
+      _move.set(0, 0, 0);
+      if (keys.has('w') || keys.has('arrowup')) _move.add(_forward);
+      if (keys.has('s') || keys.has('arrowdown')) _move.sub(_forward);
+      if (keys.has('d') || keys.has('arrowright')) _move.add(_right);
+      if (keys.has('a') || keys.has('arrowleft')) _move.sub(_right);
+
+      if (_move.lengthSq() > 0) {
+        const speed = cameraMode === 'street' ? 10 : 22;
+        _move.normalize().multiplyScalar(speed * dt);
+        camera.position.add(_move);
+        controlsRef.current.target.add(_move);
+        if (cameraMode === 'street') {
+          camera.position.y = 1.75;
+        }
+        controlsRef.current.update();
+        invalidate();
+      }
+    }
+  });
+
+  const cloudDim = 1 - (cloudCoverPct / 100) * 0.42;
+  const sunIntensity = isDay ? (1.1 + Math.sin(sunPhase) * 1.45) * cloudDim : 0.36;
+  const nightSky = '#080D18';
+  const dayFogColor = cloudCoverPct > 55 ? '#94A3B8' : hour < 8 || hour > 16 ? '#C9B8A3' : '#C9D6DF';
+
+  return (
+    <>
+      {isDay && !darkBackdrop ? (
+        <>
+          <primitive object={skyObj} />
+          <fog attach="fog" args={[dayFogColor, 320, 740]} />
+        </>
+      ) : (
+        <>
+          <color attach="background" args={[nightSky]} />
+          <fog attach="fog" args={[nightSky, 300, 700]} />
+        </>
+      )}
+
+      <hemisphereLight
+        args={[isDay ? '#BAE6FD' : '#334155', '#5C4A38', isDay ? 0.64 : 0.38]}
+      />
+      <directionalLight
+        position={[sunX, sunY, sunZ]}
+        intensity={sunIntensity}
+        color={isDay ? (hour < 8 || hour > 16 ? '#FDBA74' : '#FFF7ED') : '#94A3B8'}
+        castShadow={!isSoftwareGl}
+        shadow-mapSize={isSoftwareGl ? [512, 512] : [2048, 2048]}
+        shadow-camera-left={-165}
+        shadow-camera-right={165}
+        shadow-camera-top={165}
+        shadow-camera-bottom={-165}
+        shadow-camera-far={440}
+        shadow-bias={-0.0004}
+      />
+      <directionalLight position={[110, 48, -95]} intensity={0.28} color="#93C5FD" />
+
+      <OrbitControls
+        ref={controlsRef}
+        makeDefault
+        enableDamping={!isSoftwareGl}
+        dampingFactor={0.07}
+        maxPolarAngle={cameraMode === 'street' ? Math.PI / 1.75 : Math.PI / 2.06}
+        minDistance={cameraMode === 'street' || cameraMode === 'ai_control' || cameraMode === 'pole_tx' ? 0.5 : 8}
+        maxDistance={460}
+        target={[-6, 2, -6]}
+        onStart={() => {
+          transitioningRef.current = false;
+        }}
+        onChange={() => invalidate()}
+      />
+    </>
+  );
+};
+
+const MeasureDistanceOverlay: React.FC<{
+  points: [number, number, number][];
+}> = ({ points }) => {
+  const distanceLabelTex = useMemo(() => {
+    if (points.length < 2) return null;
+    const [a, b] = points;
+    const dist = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const canvas = document.createElement('canvas');
+    canvas.width = 220;
+    canvas.height = 68;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = 'rgba(11, 15, 23, 0.94)';
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(4, 4, 212, 60, 10);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FDE68A';
+      ctx.font = 'bold 26px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${dist.toFixed(1)} m`, 110, 44);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }, [points]);
+
+  useEffect(() => {
+    return () => {
+      distanceLabelTex?.dispose();
+    };
+  }, [distanceLabelTex]);
+
+  if (points.length === 0) return null;
+
+  const mid: [number, number, number] | null =
+    points.length === 2
+      ? [
+          (points[0][0] + points[1][0]) / 2,
+          Math.max(points[0][1], points[1][1]) + 2.2,
+          (points[0][2] + points[1][2]) / 2,
+        ]
+      : null;
+
+  return (
+    <group>
+      {points.map((pt, i) => (
+        <mesh key={i} position={[pt[0], pt[1] + 0.6, pt[2]]}>
+          <cylinderGeometry args={[0.12, 0.12, 1.2, 8]} />
+          <meshStandardMaterial color="#F59E0B" emissive="#F59E0B" emissiveIntensity={0.6} />
+        </mesh>
+      ))}
+      {points.length === 2 && (
+        <>
+          <Line
+            points={[
+              [points[0][0], points[0][1] + 0.4, points[0][2]],
+              [points[1][0], points[1][1] + 0.4, points[1][2]],
+            ]}
+            color="#F59E0B"
+            lineWidth={3}
+            dashed
+            dashSize={0.8}
+            gapSize={0.4}
+          />
+          {mid && distanceLabelTex && (
+            <sprite position={mid} scale={[6.8, 2.1, 1]} renderOrder={15}>
+              <spriteMaterial map={distanceLabelTex} transparent depthTest={false} />
+            </sprite>
+          )}
+        </>
+      )}
+    </group>
+  );
+};
+
+interface AdamaNeighborhoodSceneProps {
+  assets: MicrogridAsset[];
+  step: HourlySimulationStep;
+  allSteps?: HourlySimulationStep[];
+  params?: SimulationParams;
+  onUpdateParams?: (patch: Partial<SimulationParams>) => void;
+  selectedAssetId: string;
+  onSelectAsset: (id: string) => void;
+  cloudCoverPct: number;
+  floodActive: boolean;
+  speedMult: number;
+  isPlaying: boolean;
+  importedFeatures: ImportedGeoFeature[];
+  showActualGisLayer: boolean;
+}
+
+export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
+  assets,
+  step,
+  allSteps = [step],
+  params = DEFAULT_SIMULATION_PARAMS,
+  onUpdateParams,
+  selectedAssetId,
+  onSelectAsset,
+  cloudCoverPct,
+  floodActive,
+  speedMult,
+  isPlaying,
+  importedFeatures,
+  showActualGisLayer,
+}) => {
+  const isSoftwareGl = useMemo(() => detectSoftwareWebGL(), []);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [showLabels, setShowLabels] = useState(true);
+  const [showProvenanceRings, setShowProvenanceRings] = useState(false);
+  const [showCommsNetwork, setShowCommsNetwork] = useState(false);
+  const [showFlows, setShowFlows] = useState(false);
+  const [showBuildings, setShowBuildings] = useState(true);
+  const [showTerrain, setShowTerrain] = useState(true);
+  const [cameraMode, setCameraMode] = useState<CameraModeId>('aerial');
+  const [modeVersion, setModeVersion] = useState(0);
+  const [measureMode, setMeasureMode] = useState(false);
+  const [measurePoints, setMeasurePoints] = useState<[number, number, number][]>([]);
+  const [contextLost, setContextLost] = useState(false);
+
+  const topologyMode = params.distributionTopology ?? 'radial';
+  const isNight = step.hourOfDay < 6 || step.hourOfDay > 18;
+  const undergroundView = cameraMode === 'underground';
+
+  const distributionGraph = useMemo(
+    () => buildDistributionNetwork(topologyMode),
+    [topologyMode]
+  );
+
+  const isDistributionSelected = useMemo(
+    () => isDistributionSelectionId(selectedAssetId, distributionGraph),
+    [selectedAssetId, distributionGraph]
+  );
+
+  const emptyTrace = useMemo<DistributionTraceResult>(
+    () => ({
+      selectionId: selectedAssetId,
+      upstreamNodeIds: new Set(),
+      downstreamNodeIds: new Set(),
+      upstreamSegmentIds: new Set(),
+      downstreamSegmentIds: new Set(),
+      highlightedSegmentIds: new Set(),
+      highlightedNodeIds: new Set(),
+      connectedAssetIds: new Set(),
+    }),
+    [selectedAssetId]
+  );
+
+  const distributionTrace = useMemo(
+    () =>
+      isDistributionSelected
+        ? traceDistributionSelection(selectedAssetId, distributionGraph)
+        : emptyTrace,
+    [isDistributionSelected, selectedAssetId, distributionGraph, emptyTrace]
+  );
+
+  const connectedSets = useMemo(() => {
+    const assetSets = getConnectedAssetIds(selectedAssetId, assets);
+    for (const cid of distributionTrace.connectedAssetIds) {
+      if (cid !== selectedAssetId) {
+        assetSets.downstream.add(cid);
+      }
+    }
+    return assetSets;
+  }, [selectedAssetId, assets, distributionTrace]);
+
+  const handleModeClick = (id: CameraModeId) => {
+    setCameraMode(id);
+    setModeVersion((v) => v + 1);
+    setShowBuildings(true);
+    setShowTerrain(true);
+    if (id === 'ai_control') {
+      onSelectAsset('control_centre');
+    } else if (id === 'substation') {
+      onSelectAsset('substation_eeu');
+    } else if (id === 'transmission') {
+      onSelectAsset('hv_corridor_132');
+    } else if (id === 'pole_tx') {
+      onSelectAsset('tx_pole_b2_community');
+    } else if (id === 'renewables') {
+      onSelectAsset('wind_turbine_north');
+    } else if (id === 'pcc') {
+      onSelectAsset(PCC_INTERTIE_SPEC.id);
+    } else if (id === 'apartments') {
+      onSelectAsset('apt_g6_adama_plaza');
+    } else if (id === 'real_estate') {
+      onSelectAsset('re_duplex_row_1');
+    }
+  };
+
+  const handleSceneMeasureClick = (e: ThreeEvent<MouseEvent>) => {
+    if (!measureMode) return;
+    e.stopPropagation();
+    const pt: [number, number, number] = [e.point.x, Math.max(0, e.point.y), e.point.z];
+    setMeasurePoints((prev) => (prev.length >= 2 ? [pt] : [...prev, pt]));
+  };
+
+  if (contextLost) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center bg-[#090D16] text-slate-300 p-6">
+        <p className="text-sm font-medium mb-2">WebGL Context Interrupted</p>
+        <button
+          type="button"
+          onClick={() => setContextLost(false)}
+          className="px-4 py-2 text-xs font-medium bg-cyan-600 hover:bg-cyan-500 text-white rounded"
+        >
+          Restore 3D Viewport
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative w-full h-full min-h-[260px] bg-[#070B14] select-none" data-testid="three-viewport-container">
+      <WebGLErrorBoundary>
+        <Canvas
+          frameloop={isSoftwareGl ? 'demand' : 'always'}
+          dpr={isSoftwareGl ? 1 : [1, 2]}
+          shadows={!isSoftwareGl}
+          camera={{ position: CAMERA_MODES.aerial.pos, fov: 44, near: 0.5, far: 1200 }}
+          gl={{
+            antialias: !isSoftwareGl,
+            powerPreference: 'high-performance',
+            toneMapping: THREE.ACESFilmicToneMapping,
+            toneMappingExposure: 1.05,
+          }}
+          onCreated={({ gl }) => {
+            gl.outputColorSpace = THREE.SRGBColorSpace;
+            const dom = gl.domElement;
+            dom.addEventListener('webglcontextlost', (e) => {
+              e.preventDefault();
+              setContextLost(true);
+            });
+            dom.addEventListener('webglcontextrestored', () => setContextLost(false));
+          }}
+          onPointerMissed={() => {}}
+        >
+          <SceneEnvironmentAndRig
+            step={step}
+            cloudCoverPct={cloudCoverPct}
+            isSoftwareGl={isSoftwareGl}
+            cameraMode={cameraMode}
+            modeVersion={modeVersion}
+            isPlaying={isPlaying}
+            darkBackdrop={!showTerrain || undergroundView}
+          />
+
+          <group onClick={handleSceneMeasureClick}>
+            <AdamaEnvironment
+              floodActive={floodActive}
+              importedFeatures={importedFeatures}
+              showActualGisLayer={showActualGisLayer}
+              isNight={isNight}
+              gridOnline={step.gridConnected}
+              streetLightsPowered={step.totalServedKw > 10}
+              isPlaying={isPlaying}
+              speedMult={speedMult}
+              undergroundView={undergroundView}
+              showBuildings={showBuildings}
+              showTerrain={showTerrain}
+            />
+
+            <EthiopianUrbanDistricts
+              selectedId={selectedAssetId}
+              onSelect={(id) => {
+                if (!measureMode) onSelectAsset(id);
+              }}
+              gridOnline={step.gridConnected}
+              isNight={isNight}
+              visible={showBuildings && !undergroundView}
+            />
+
+            <ConventionalCityGridModel
+              selectedId={selectedAssetId}
+              onSelect={(id) => {
+                if (!measureMode) onSelectAsset(id);
+              }}
+              gridOnline={step.gridConnected}
+              visible={!undergroundView}
+            />
+
+            <PointOfCommonCouplingModel
+              selected={selectedAssetId === PCC_INTERTIE_SPEC.id}
+              gridOnline={step.gridConnected}
+              onSelect={(id) => {
+                if (!measureMode) onSelectAsset(id);
+              }}
+              visible={!undergroundView}
+            />
+
+            <OverheadDistributionNetwork
+              graph={distributionGraph}
+              trace={distributionTrace}
+              selectedId={selectedAssetId}
+              gridOnline={step.gridConnected}
+              floodActive={floodActive}
+              visible={!undergroundView}
+              onSelectDistributionItem={(id) => {
+                if (!measureMode) onSelectAsset(id);
+              }}
+            />
+
+            <CommunicationNetworkOverlay
+              assets={assets}
+              visible={showCommsNetwork && !undergroundView}
+              floodActive={floodActive}
+              isPlaying={isPlaying}
+            />
+
+            {assets.map((asset) => {
+              const alloc = step.allocations.find((a) => a.assetId === asset.id);
+              return (
+                <Asset3DModel
+                  key={asset.id}
+                  asset={asset}
+                  allAssets={assets}
+                  allSteps={allSteps}
+                  allocation={alloc}
+                  step={step}
+                  params={params}
+                  selected={selectedAssetId === asset.id}
+                  hovered={hoveredId === asset.id}
+                  isUpstream={connectedSets.upstream.has(asset.id)}
+                  isDownstream={connectedSets.downstream.has(asset.id)}
+                  showLabels={showLabels}
+                  suppressLabels={cameraMode === 'ai_control' || cameraMode === 'street' || cameraMode === 'pole_tx'}
+                  showProvenanceRings={showProvenanceRings}
+                  showBuildings={showBuildings}
+                  isNight={isNight}
+                  isPlaying={isPlaying}
+                  speedMult={speedMult}
+                  onSelect={(id) => {
+                    if (!measureMode) onSelectAsset(id);
+                  }}
+                  onHover={setHoveredId}
+                />
+              );
+            })}
+
+            {showFlows && (
+              <EnergyFlowParticles
+                step={step}
+                speedMult={speedMult}
+                floodActive={floodActive}
+                isPlaying={isPlaying}
+              />
+            )}
+          </group>
+
+          <MeasureDistanceOverlay points={measurePoints} />
+        </Canvas>
+      </WebGLErrorBoundary>
+
+      {/* Top-Left Camera Modes & Layer Visibility Toolbar (2 crisp rows, zero clutter) */}
+      <div className="absolute top-3 left-3 right-3 sm:right-auto z-10 flex flex-col gap-1 bg-[#0B0F17]/95 border border-slate-800 rounded-md px-2 py-1.5 max-w-[calc(100%-1.5rem)]">
+        <div className="flex flex-wrap items-center gap-0.5">
+          {(Object.keys(CAMERA_MODES) as CameraModeId[]).map((modeKey) => (
+            <button
+              key={modeKey}
+              type="button"
+              onClick={() => handleModeClick(modeKey)}
+              className={`px-1.5 py-0.5 text-[10px] font-medium rounded transition-colors whitespace-nowrap ${
+                cameraMode === modeKey
+                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
+                  : 'text-slate-300 hover:bg-slate-800 border border-transparent'
+              }`}
+            >
+              {CAMERA_MODES[modeKey].label}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-1 border-t border-slate-800/80 pt-1">
+          <button
+            type="button"
+            aria-pressed={showBuildings}
+            title={showBuildings ? 'Hide Buildings' : 'Show Buildings'}
+            onClick={() => setShowBuildings((v) => !v)}
+            className={`px-1.5 py-0.5 text-[10px] font-medium rounded border whitespace-nowrap ${
+              showBuildings
+                ? 'bg-slate-800 text-slate-100 border-slate-700'
+                : 'bg-amber-500/15 text-amber-300 border-amber-500/40 line-through'
+            }`}
+          >
+            Bldgs
+          </button>
+          <button
+            type="button"
+            aria-pressed={showTerrain}
+            title={showTerrain ? 'Hide Terrain' : 'Show Terrain'}
+            onClick={() => setShowTerrain((v) => !v)}
+            className={`px-1.5 py-0.5 text-[10px] font-medium rounded border whitespace-nowrap ${
+              showTerrain
+                ? 'bg-slate-800 text-slate-100 border-slate-700'
+                : 'bg-amber-500/15 text-amber-300 border-amber-500/40 line-through'
+            }`}
+          >
+            Terrain
+          </button>
+          <button
+            type="button"
+            aria-pressed={showFlows}
+            title={showFlows ? 'Hide Energy Flow Pulses' : 'Show Energy Flow Pulses'}
+            onClick={() => setShowFlows((v) => !v)}
+            className={`px-1.5 py-0.5 text-[10px] font-medium rounded border whitespace-nowrap ${
+              showFlows
+                ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40'
+                : 'text-slate-400 border-transparent hover:text-slate-200'
+            }`}
+          >
+            Flows
+          </button>
+          <button
+            type="button"
+            aria-pressed={showCommsNetwork}
+            title={showCommsNetwork ? 'Hide SCADA Communication Links' : 'Show SCADA Communication Links'}
+            onClick={() => setShowCommsNetwork((v) => !v)}
+            className={`px-1.5 py-0.5 text-[10px] font-medium rounded border whitespace-nowrap ${
+              showCommsNetwork
+                ? 'bg-purple-500/20 text-purple-200 border-purple-500/40'
+                : 'text-slate-400 border-transparent hover:text-slate-200 line-through'
+            }`}
+          >
+            Comms
+          </button>
+          <button
+            type="button"
+            aria-pressed={showLabels}
+            title={showLabels ? 'Hide 3D Labels' : 'Show 3D Labels'}
+            onClick={() => setShowLabels((v) => !v)}
+            className={`px-1.5 py-0.5 text-[10px] font-medium rounded border whitespace-nowrap ${
+              showLabels
+                ? 'bg-slate-800 text-slate-100 border-slate-700'
+                : 'text-slate-400 border-transparent hover:text-slate-200 line-through'
+            }`}
+          >
+            Labels
+          </button>
+          <button
+            type="button"
+            aria-pressed={showProvenanceRings}
+            title={showProvenanceRings ? 'Hide Provenance Rings' : 'Show Provenance Rings'}
+            onClick={() => setShowProvenanceRings((v) => !v)}
+            className={`px-1.5 py-0.5 text-[10px] font-medium rounded border whitespace-nowrap ${
+              showProvenanceRings
+                ? 'bg-slate-800 text-slate-100 border-slate-700'
+                : 'text-slate-400 border-transparent hover:text-slate-200 line-through'
+            }`}
+          >
+            Rings
+          </button>
+          {onUpdateParams && (
+            <button
+              type="button"
+              aria-pressed={topologyMode === 'ring'}
+              title="Toggle 11 kV Distribution Feeder Topology (Radial vs Ring Backup)"
+              onClick={() =>
+                onUpdateParams({
+                  distributionTopology: topologyMode === 'ring' ? 'radial' : 'ring',
+                })
+              }
+              className={`px-1.5 py-0.5 text-[10px] font-medium rounded border whitespace-nowrap ${
+                topologyMode === 'ring'
+                  ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40'
+                  : 'bg-slate-800 text-slate-200 border-slate-700'
+              }`}
+            >
+              {topologyMode === 'ring' ? 'Ring Backup' : 'Radial 11kV'}
+            </button>
+          )}
+          <button
+            type="button"
+            aria-pressed={measureMode}
+            title="Measure 3D Distance Between Two Points"
+            onClick={() => {
+              setMeasureMode((v) => !v);
+              setMeasurePoints([]);
+            }}
+            className={`px-1.5 py-0.5 text-[10px] font-medium rounded border whitespace-nowrap ${
+              measureMode
+                ? 'bg-amber-500/20 text-amber-200 border-amber-500/50'
+                : 'text-slate-300 border-transparent hover:bg-slate-800'
+            }`}
+          >
+            {measureMode ? 'Measure (2 pts)' : 'Measure'}
+          </button>
+        </div>
+      </div>
+
+      {/* Contextual Hint for Street Walk or Measurement */}
+      {(cameraMode === 'street' || measureMode) && (
+        <div className="absolute top-[4.65rem] left-3 z-10 px-2.5 py-1 rounded bg-[#0B0F17]/95 border border-slate-700 text-[11px] text-cyan-200">
+          {measureMode
+            ? measurePoints.length === 0
+              ? 'Click start point in 3D scene to measure distance (m)'
+              : measurePoints.length === 1
+              ? 'Click end point to compute distance'
+              : `Measured ${Math.hypot(
+                  measurePoints[1][0] - measurePoints[0][0],
+                  measurePoints[1][1] - measurePoints[0][1],
+                  measurePoints[1][2] - measurePoints[0][2]
+                ).toFixed(1)} m · Click again to restart`
+            : 'Street-Level Exploration · Drag to look · Use WASD / Arrow keys to walk'}
+        </div>
+      )}
+
+      {/* Bottom-Right Compact Legend */}
+      <div className="hidden lg:flex absolute bottom-3 right-3 z-10 flex-col gap-1.5 bg-[#0B0F17]/95 border border-slate-800 rounded-md px-3 py-2 text-[11px] text-slate-300 max-w-[355px]">
+        <div className="font-semibold text-slate-200 text-[11px] tracking-tight">
+          Conventional City Grid vs. Microgrid + PCC
+        </div>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-1 rounded-sm shrink-0 bg-[#AEB8C4]" />
+            <span className="whitespace-nowrap">11 kV 3-Phase Bare Al</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-1 rounded-sm shrink-0 bg-[#272E38] border border-slate-500" />
+            <span className="whitespace-nowrap">0.4 kV Conventional LV</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-1 rounded-sm shrink-0" style={{ backgroundColor: FLOW_COLORS.pvToLoads }} />
+            <span className="truncate">Solar PV Flow</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-1 rounded-sm shrink-0" style={{ backgroundColor: FLOW_COLORS.windToLoads }} />
+            <span className="truncate">Wind Gen Flow</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-1 rounded-sm shrink-0" style={{ backgroundColor: FLOW_COLORS.bessToLoads }} />
+            <span className="truncate">BESS Discharge</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-1 rounded-sm shrink-0 bg-emerald-400" />
+            <span className="truncate">PCC Utility ↔ Microgrid</span>
+          </div>
+        </div>
+        <div className="border-t border-slate-800 pt-1.5 mt-0.5 grid grid-cols-2 gap-x-2 gap-y-1 text-[10px] text-slate-400">
+          {(Object.keys(LAYER_CLASS_COLORS) as (keyof typeof LAYER_CLASS_COLORS)[]).map((k) => (
+            <div key={k} className="flex items-center gap-1.5">
+              <span
+                className="w-2 h-2 rounded-full border shrink-0"
+                style={{ borderColor: LAYER_CLASS_COLORS[k] }}
+              />
+              <span className="truncate">{k.replace(' infrastructure', '').replace(' buildings and loads', ' loads')}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Bottom-Left Synthetic Geography Reminder */}
+      <div className="absolute bottom-3 left-3 z-10 px-2.5 py-1 rounded bg-[#0B0F17]/90 border border-slate-800 text-[10px] text-slate-400 lg:max-w-[calc(100%-380px)] truncate">
+        Adama Urban Neighborhood · Conventional City Grid (Zones A–D) coupled via PCC to Proposed Community Microgrid (Zone E)
+      </div>
+    </div>
+  );
+};

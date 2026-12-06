@@ -1,0 +1,6 @@
+{
+  "name": "Adama Microgrid Digital Twin",
+  "description": "Interactive 3D Digital Twin and Techno-Economic Research Platform for a Disaster-Resilient Community Microgrid in Adama, Ethiopia.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
