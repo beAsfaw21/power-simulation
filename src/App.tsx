@@ -35,6 +35,7 @@ import { ElectricalNetworkView } from './components/views/ElectricalNetworkView'
 import { ScenariosView } from './components/views/ScenariosView';
 import { AiOptimizationView } from './components/views/AiOptimizationView';
 import { ResearchAnalyticsView } from './components/views/ResearchAnalyticsView';
+import { CommunityRooftopSolarView } from './components/views/CommunityRooftopSolarView';
 import { TeamProgressView } from './components/views/TeamProgressView';
 import { ScientificRegisterView } from './components/views/ScientificRegisterView';
 import { exportSimulationCsv } from './utils/exportUtils';
@@ -579,8 +580,25 @@ export default function App() {
             />
           )}
 
+          {activeView === 'rooftop_solar' && (
+            <CommunityRooftopSolarView
+              currentStep={currentStep}
+              allSteps={simulationResult.steps}
+              params={params}
+              onUpdateParams={handleUpdateParams}
+              onInspectIn3D={(buildingId) => {
+                setSelectedAssetId(buildingId);
+                setActiveView('twin_3d');
+              }}
+            />
+          )}
+
           {activeView === 'analytics' && (
-            <ResearchAnalyticsView result={simulationResult} params={params} />
+            <ResearchAnalyticsView
+              result={simulationResult}
+              params={params}
+              onOpenRooftopDashboard={() => setActiveView('rooftop_solar')}
+            />
           )}
 
           {activeView === 'team_progress' && (

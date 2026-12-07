@@ -733,6 +733,7 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
               isNight={isNight}
               lightDimFactor={solar.streetlightDimFactor}
               visible={showBuildings && !undergroundView}
+              distributedPv={step.distributedPv}
             />
 
             <ConventionalCityGridModel

@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { RooftopPvSiteTelemetry } from '../../types/microgrid';
 import { UrbanBuildingSpec } from '../../engine/urbanCityLayout';
 import {
   getCompoundLawnMaterial,
@@ -15,6 +16,10 @@ import {
   FramedWindow,
 } from './EthiopianBuildings';
 import { CompositeParkedCar } from './EthiopianUrbanDistricts';
+import {
+  RooftopPvAssembly,
+  RooftopPvWallEquipment,
+} from './RooftopPvAssembly';
 
 const RooftopWaterTank: React.FC<{
   position: [number, number, number];
@@ -81,7 +86,8 @@ export const AdamaStadiumModel: React.FC<{
   windowEmissive: string;
   windowIntensity: number;
   cityPowered: boolean;
-}> = ({ spec, windowEmissive, windowIntensity, cityPowered }) => {
+  pvSiteTelemetry?: RooftopPvSiteTelemetry;
+}> = ({ spec, windowEmissive, windowIntensity, cityPowered, pvSiteTelemetry }) => {
   const paverMat = useMemo(() => getPaverBlockMaterial(14, 11), []);
   const trimMat = useMemo(() => getConcreteTrimMaterial(), []);
   const steelMat = useMemo(() => getGalvanizedSteelMaterial(), []);
@@ -183,10 +189,27 @@ export const AdamaStadiumModel: React.FC<{
         <boxGeometry args={[3.2, 8.8, 52]} />
         <meshStandardMaterial color="#E2E8F0" roughness={0.82} />
       </mesh>
-      <mesh position={[-30.2, 10.6, 0]} rotation={[0, 0, -0.09]} castShadow>
-        <boxGeometry args={[12.5, 0.45, 52]} />
-        <meshStandardMaterial color="#1E293B" roughness={0.45} metalness={0.35} />
-      </mesh>
+      <group position={[-30.2, 10.6, 0]} rotation={[0, 0, -0.09]}>
+        <mesh castShadow>
+          <boxGeometry args={[12.5, 0.45, 52]} />
+          <meshStandardMaterial color="#1E293B" roughness={0.45} metalness={0.35} />
+        </mesh>
+        {spec.id === 'civic_adama_stadium' &&
+          [-15, 0, 15].map((cz, ci) => (
+            <RooftopPvAssembly
+              key={`stad_pv_${ci}`}
+              position={[0.4, 0.225, cz]}
+              rows={3}
+              cols={6}
+              panelWidth={1.75}
+              panelDepth={1.2}
+              mountType="canopy_array"
+              rackTiltDeg={4}
+              siteTelemetry={pvSiteTelemetry}
+              showCombinerBox={ci === 0}
+            />
+          ))}
+      </group>
       {/* Stadium Illuminated Facade Sign */}
       <mesh position={[-36.2, 6.8, 0]} rotation={[0, -Math.PI / 2, 0]}>
         <planeGeometry args={[18, 2.2]} />
@@ -242,6 +265,9 @@ export const AdamaStadiumModel: React.FC<{
       <CompositeParkedCar position={[-39.5, 0.18, 12]} rotationY={Math.PI / 2} color="#E2E8F0" />
       <CompositeParkedCar position={[-39.5, 0.18, 19]} rotationY={Math.PI / 2} color="#1D4ED8" />
       <ConventionalMeterBox position={[-36.2, 1.5, -24]} rotationY={-Math.PI / 2} />
+      {spec.id === 'civic_adama_stadium' && (
+        <RooftopPvWallEquipment position={[-36.14, 1.6, -21]} rotationY={-Math.PI / 2} siteTelemetry={pvSiteTelemetry} />
+      )}
     </group>
   );
 };
@@ -414,7 +440,8 @@ export const UniversityCampusBuildingModel: React.FC<{
   windowEmissive: string;
   windowIntensity: number;
   cityPowered: boolean;
-}> = ({ spec, windowEmissive, windowIntensity, cityPowered }) => {
+  pvSiteTelemetry?: RooftopPvSiteTelemetry;
+}> = ({ spec, windowEmissive, windowIntensity, cityPowered, pvSiteTelemetry }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial(spec.wallColor), [spec.wallColor]);
   const accentMat = useMemo(() => getStuccoMaterial(spec.accentColor), [spec.accentColor]);
   const trimMat = useMemo(() => getConcreteTrimMaterial(), []);
@@ -514,10 +541,27 @@ export const UniversityCampusBuildingModel: React.FC<{
 
       {/* Roof Treatment: Pitched Academic Roof vs. Parapet + Mechanical Chiller Penthouse */}
       {isPitched ? (
-        <mesh position={[0, 0.45 + totalH + 1.35, -0.8]} rotation={[0, Math.PI / 4, 0]} castShadow>
-          <coneGeometry args={[Math.max(bodyW, bodyD) * 0.74, 2.7, 4]} />
-          <meshStandardMaterial color={spec.roofColor} roughness={0.62} metalness={0.25} />
-        </mesh>
+        <>
+          <mesh position={[0, 0.45 + totalH + 1.35, -0.8]} rotation={[0, Math.PI / 4, 0]} castShadow>
+            <coneGeometry args={[Math.max(bodyW, bodyD) * 0.74, 2.7, 4]} />
+            <meshStandardMaterial color={spec.roofColor} roughness={0.62} metalness={0.25} />
+          </mesh>
+          {spec.id === 'edu_university_halls_w' &&
+            [-8.2, 8.2].map((px, pi) => (
+              <RooftopPvAssembly
+                key={`uni_hall_pv_${pi}`}
+                position={[px, 12.01, 3.8]}
+                rotation={[0.16, 0, 0]}
+                rows={2}
+                cols={5}
+                panelWidth={1.85}
+                panelDepth={1.22}
+                mountType="pitched_flush"
+                siteTelemetry={pvSiteTelemetry}
+                showCombinerBox={pi === 0}
+              />
+            ))}
+        </>
       ) : (
         <>
           <mesh position={[0, 0.45 + totalH + 0.48, -0.8]} castShadow>
@@ -530,6 +574,21 @@ export const UniversityCampusBuildingModel: React.FC<{
           </mesh>
           <RooftopWaterTank position={[-bodyW * 0.32, 0.45 + totalH + 0.85, -3.2]} capacityLiters={5000} />
           <RooftopWaterTank position={[bodyW * 0.32, 0.45 + totalH + 0.85, -3.2]} capacityLiters={5000} />
+          {spec.id === 'edu_university_library' &&
+            [-8.2, 8.2].map((px, pi) => (
+              <RooftopPvAssembly
+                key={`uni_lib_pv_${pi}`}
+                position={[px, 0.45 + totalH + 0.93, 5.2]}
+                rows={2}
+                cols={5}
+                panelWidth={1.95}
+                panelDepth={1.22}
+                mountType="flat_rack"
+                rackTiltDeg={12}
+                siteTelemetry={pvSiteTelemetry}
+                showCombinerBox={pi === 0}
+              />
+            ))}
         </>
       )}
 
@@ -546,6 +605,13 @@ export const UniversityCampusBuildingModel: React.FC<{
       <CompositeParkedCar position={[-w * 0.32, 0.2, d / 2 - 2.0]} color="#E2E8F0" />
       <CompositeParkedCar position={[w * 0.32, 0.2, d / 2 - 2.0]} color="#475569" />
       <ConventionalMeterBox position={[bodyW / 2 + 0.05, 1.4, 2]} rotationY={Math.PI / 2} />
+      {(spec.id === 'edu_university_halls_w' || spec.id === 'edu_university_library') && (
+        <RooftopPvWallEquipment
+          position={[-bodyW / 2 - 0.04, 1.5, -0.8]}
+          rotationY={-Math.PI / 2}
+          siteTelemetry={pvSiteTelemetry}
+        />
+      )}
     </group>
   );
 };
@@ -556,7 +622,8 @@ export const PrimarySecondarySchoolModel: React.FC<{
   windowEmissive: string;
   windowIntensity: number;
   cityPowered: boolean;
-}> = ({ spec, windowEmissive, windowIntensity, cityPowered }) => {
+  pvSiteTelemetry?: RooftopPvSiteTelemetry;
+}> = ({ spec, windowEmissive, windowIntensity, cityPowered, pvSiteTelemetry }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial(spec.wallColor), [spec.wallColor]);
   const accentMat = useMemo(() => getStuccoMaterial(spec.accentColor), [spec.accentColor]);
   const roofMat = useMemo(() => getCorrugatedIronMaterial(spec.roofColor), [spec.roofColor]);
@@ -607,6 +674,18 @@ export const PrimarySecondarySchoolModel: React.FC<{
         <coneGeometry args={[wingW * 0.54, 3.8, 4]} />
         <primitive object={roofMat} attach="material" />
       </mesh>
+      {spec.id === 'edu_primary_secondary_school' && (
+        <RooftopPvAssembly
+          position={[0, 8.43, -2.7]}
+          rotation={[0.124, 0, 0]}
+          rows={2}
+          cols={8}
+          panelWidth={2.05}
+          panelDepth={1.22}
+          mountType="pitched_flush"
+          siteTelemetry={pvSiteTelemetry}
+        />
+      )}
       <mesh position={[-16.5, 0.38 + wallH + 0.95, 2.5]} rotation={[0, Math.PI / 4, 0]} castShadow>
         <coneGeometry args={[8.5, 1.9, 4]} />
         <primitive object={roofMat} attach="material" />
@@ -650,6 +729,13 @@ export const PrimarySecondarySchoolModel: React.FC<{
         <meshBasicMaterial map={signTex} />
       </mesh>
       <ConventionalMeterBox position={[wingW / 2 + 0.05, 1.4, -5.5]} rotationY={Math.PI / 2} />
+      {spec.id === 'edu_primary_secondary_school' && (
+        <RooftopPvWallEquipment
+          position={[-wingW / 2 - 0.04, 1.5, -5.5]}
+          rotationY={-Math.PI / 2}
+          siteTelemetry={pvSiteTelemetry}
+        />
+      )}
     </group>
   );
 };
@@ -688,7 +774,8 @@ export const DaycareKindergartenModel: React.FC<{
   windowEmissive: string;
   windowIntensity: number;
   cityPowered: boolean;
-}> = ({ spec, windowEmissive, windowIntensity, cityPowered }) => {
+  pvSiteTelemetry?: RooftopPvSiteTelemetry;
+}> = ({ spec, windowEmissive, windowIntensity, cityPowered, pvSiteTelemetry }) => {
   const paverMat = useMemo(() => getPaverBlockMaterial(6, 5), []);
   const lawnMat = useMemo(() => getCompoundLawnMaterial(), []);
   const signTex = useMemo(
@@ -732,6 +819,19 @@ export const DaycareKindergartenModel: React.FC<{
             windowEmissive={windowEmissive}
             windowIntensity={windowIntensity}
           />
+          {spec.id === 'edu_daycare_kg' && (
+            <RooftopPvAssembly
+              position={[0, 4.07, 1.75]}
+              rotation={[0.386, 0, 0]}
+              rows={1}
+              cols={2}
+              panelWidth={1.55}
+              panelDepth={1.15}
+              mountType="pitched_flush"
+              siteTelemetry={pvSiteTelemetry}
+              showCombinerBox={idx === 0}
+            />
+          )}
         </group>
       ))}
 
@@ -765,6 +865,13 @@ export const DaycareKindergartenModel: React.FC<{
         </mesh>
       </group>
       <ConventionalMeterBox position={[-12.6, 1.3, -3.4]} rotationY={-Math.PI / 2} />
+      {spec.id === 'edu_daycare_kg' && (
+        <RooftopPvWallEquipment
+          position={[-12.58, 1.35, -1.2]}
+          rotationY={-Math.PI / 2}
+          siteTelemetry={pvSiteTelemetry}
+        />
+      )}
     </group>
   );
 };

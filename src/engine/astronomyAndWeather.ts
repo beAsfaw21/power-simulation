@@ -10,6 +10,10 @@ import type {
   WeatherProfile,
   WeatherProvenanceLabel,
 } from '../types/microgrid';
+import {
+  applyDistributedPvCurtailment,
+  computeDistributedRooftopPvStep,
+} from './distributedRooftopPv';
 
 export const ADAMA_LATITUDE = 8.54;
 export const ADAMA_LONGITUDE = 39.27;
@@ -817,7 +821,7 @@ export function evaluateInstantStepAtSecond(
   const weather = computeWeatherForTime(params, dateIso, timeOfDaySec, liveWeather);
 
   // Instantaneous PV output from instantaneous solar irradiance + temperature
-  let pvPotentialKw = 0;
+  let parkPvPotentialKw = 0;
   let cellTempC = weather.temperatureC;
   if (weather.solarIrradianceWm2 > 0 && params.pvCapacityKwp > 0) {
     // Tilted array plane-of-array factor (panels tilted 10° south in Adama)
@@ -826,7 +830,7 @@ export function evaluateInstantStepAtSecond(
     const tempFactor = clamp(1 - 0.0038 * (cellTempC - 25), 0.72, 1.08);
     const effRatio = params.panelEfficiencyPct / 20.5;
     const dustSoilingLoss = weather.condition === 'dusty' ? 0.94 : weather.rainfallMmPerHr > 1 ? 0.99 : 0.98;
-    pvPotentialKw =
+    parkPvPotentialKw =
       Math.round(
         params.pvCapacityKwp *
           (weather.solarIrradianceWm2 / 1000) *
@@ -838,6 +842,29 @@ export function evaluateInstantStepAtSecond(
           100
       ) / 100;
   }
+
+  const microgridBuildingDemandsKw: Record<string, number> = {};
+  for (const a of s0.allocations) {
+    microgridBuildingDemandsKw[a.assetId] = a.status === 'Flood Isolated' ? 0 : a.demandKw;
+  }
+  const distributedPvRaw = computeDistributedRooftopPvStep({
+    irradianceWm2: weather.solarIrradianceWm2,
+    solarAzimuthDeg: solar.azimuthDeg,
+    ambientTempC: weather.temperatureC,
+    weatherCondition: weather.condition,
+    rainfallMmPerHr: weather.rainfallMmPerHr,
+    hourOfDay: timeOfDaySec / 3600,
+    gridConnected: s0.gridConnected,
+    floodActive: params.floodSeverityActive,
+    params,
+    centralizedParkKw: parkPvPotentialKw,
+    microgridBuildingDemandsKw,
+  });
+  const distributedContributionKw = distributedPvRaw.sites.reduce((sum, s) => {
+    if (s.connectionScope === 'microgrid_direct') return sum + s.generationKw;
+    return sum + s.exportedKw;
+  }, 0);
+  const pvPotentialKw = Math.round((parkPvPotentialKw + distributedContributionKw) * 100) / 100;
 
   // Instantaneous wind output from continuous windSpeedMs
   const cutIn = params.windCutInMs ?? 3.0;
@@ -887,6 +914,12 @@ export function evaluateInstantStepAtSecond(
   const pvGenerationKw = Math.round(pvPotentialKw * pvGenRatio * 100) / 100;
   const pvCurtailmentKw = Math.max(0, Math.round((pvPotentialKw - pvGenerationKw) * 100) / 100);
   const windGenerationKw = windPotentialKw;
+  const distributedPvCurtailed =
+    pvGenRatio < 0.999 ? applyDistributedPvCurtailment(distributedPvRaw, 1 - pvGenRatio) : distributedPvRaw;
+  const distributedPv = {
+    ...distributedPvCurtailed,
+    centralizedParkKw: Math.round(parkPvPotentialKw * pvGenRatio * 100) / 100,
+  };
 
   const totalServedKw = Math.round(lerp(s0.totalServedKw, s1.totalServedKw, frac) * 100) / 100;
   const totalUnservedKw = Math.max(0, Math.round((totalDemandKw - totalServedKw) * 100) / 100);
@@ -950,6 +983,7 @@ export function evaluateInstantStepAtSecond(
       B3_RESIDENTIAL: Math.round(lerp(s0.busVoltagesPu.B3_RESIDENTIAL, s1.busVoltagesPu.B3_RESIDENTIAL, frac) * 1000) / 1000,
     },
     distributionLossesKw: Math.round(lerp(s0.distributionLossesKw, s1.distributionLossesKw, frac) * 100) / 100,
+    distributedPv,
   };
 
   return { step, solar, weather, hourIndexFloat };

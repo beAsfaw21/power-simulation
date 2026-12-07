@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
+import { Sun, X } from 'lucide-react';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -11,6 +11,8 @@ import {
 import {
   HourlySimulationStep,
   MicrogridAsset,
+  RooftopPvSiteSpec,
+  RooftopPvSiteTelemetry,
   SimulationParams,
 } from '../types/microgrid';
 import {
@@ -29,6 +31,13 @@ import {
   URBAN_BUILDINGS,
   computeUrbanElementTelemetry,
 } from '../engine/urbanCityLayout';
+import {
+  computeSiteDailyEnergyKwh,
+  getDefaultRooftopPvCapacitiesMap,
+  getRooftopPvSiteByBuildingId,
+  getSiteInstalledCapacityKwp,
+  getTotalInstalledRooftopPvKwp,
+} from '../engine/distributedRooftopPv';
 
 interface RightInspectorPanelProps {
   assets: MicrogridAsset[];
@@ -71,6 +80,17 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
   const allocation = !distributionTelemetry && !urbanTelemetry
     ? currentStep.allocations.find((a) => a.assetId === selectedAsset.id)
     : undefined;
+
+  const rooftopSiteSpec = !distributionTelemetry
+    ? getRooftopPvSiteByBuildingId(selectedAssetId)
+    : undefined;
+  const rooftopSiteTelemetry = rooftopSiteSpec
+    ? currentStep.distributedPv?.sites.find((s) => s.buildingId === selectedAssetId)
+    : undefined;
+  const rooftopDaily = rooftopSiteSpec
+    ? computeSiteDailyEnergyKwh(allSteps, selectedAssetId)
+    : null;
+  const totalRooftopKwp = getTotalInstalledRooftopPvKwp(params);
 
   const pvDailyEnergyKwh = allSteps.slice(0, 24).reduce((s, st) => s + st.pvGenerationKw, 0);
   const pvHistoryData = allSteps.slice(0, 24).map((st) => ({
@@ -794,6 +814,16 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
               )}
                 </>
               )}
+
+              {rooftopSiteSpec && (
+                <RooftopPvInspectorCard
+                  spec={rooftopSiteSpec}
+                  telemetry={rooftopSiteTelemetry}
+                  daily={rooftopDaily}
+                  params={params}
+                  onUpdateParams={onUpdateParams}
+                />
+              )}
             </>
           ) : (
             <div className="space-y-4">
@@ -803,6 +833,26 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
                 <SliderParam id="param-panel-eff" label="Panel Efficiency" value={params.panelEfficiencyPct} min={14} max={24} step={0.5} unit="%" onChange={(v) => onUpdateParams({ panelEfficiencyPct: v })} />
                 <SliderParam id="param-cloud" label="Cloud Cover" value={params.cloudCoverPct} min={0} max={95} step={5} unit="%" onChange={(v) => onUpdateParams({ cloudCoverPct: v })} />
                 <SliderParam id="param-temp" label="Ambient Temperature" value={params.ambientTempC} min={12} max={40} step={1} unit="°C" onChange={(v) => onUpdateParams({ ambientTempC: v })} />
+                <div className="border-t border-slate-800 pt-2 mt-1 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <label htmlFor="rooftop-pv-enabled-toggle" className="text-slate-300">
+                      Distributed Rooftop PV Fleet (13 Bldgs)
+                    </label>
+                    <input
+                      id="rooftop-pv-enabled-toggle"
+                      type="checkbox"
+                      checked={params.rooftopPvEnabled !== false}
+                      onChange={(e) => onUpdateParams({ rooftopPvEnabled: e.target.checked })}
+                      className="accent-amber-500 w-4 h-4"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span>Fleet Installed Capacity</span>
+                    <span className="font-mono-tabular text-amber-300">
+                      {totalRooftopKwp.toFixed(0)} kWp
+                    </span>
+                  </div>
+                </div>
               </ParameterGroup>
 
               <ParameterGroup title="Wind Generation (Proposed)">
@@ -955,3 +1005,147 @@ const SliderParam: React.FC<{
     />
   </div>
 );
+
+const RooftopPvInspectorCard: React.FC<{
+  spec: RooftopPvSiteSpec;
+  telemetry?: RooftopPvSiteTelemetry;
+  daily: {
+    dailyGenerationKwh: number;
+    dailyLocalConsumedKwh: number;
+    dailyExportedKwh: number;
+  } | null;
+  params: SimulationParams;
+  onUpdateParams: (patch: Partial<SimulationParams>) => void;
+}> = ({ spec, telemetry, daily, params, onUpdateParams }) => {
+  const fleetEnabled = params.rooftopPvEnabled !== false;
+  const currentCapacityKwp = getSiteInstalledCapacityKwp(spec, params);
+  const status = telemetry?.inverterStatus ?? (fleetEnabled ? 'Standby (Night)' : 'Zero Output (Curtailment)');
+  const isGenerating =
+    status === 'Generating (Grid-Tied)' || status === 'Islanded (Microgrid Sync)';
+  const isIsolated =
+    status === 'Anti-Islanding Isolated' || status === 'Flood Isolated';
+
+  const handleCapacitySlider = (nextKwp: number) => {
+    onUpdateParams({
+      rooftopPvCapacitiesKwp: {
+        ...(params.rooftopPvCapacitiesKwp ?? getDefaultRooftopPvCapacitiesMap()),
+        [spec.buildingId]: nextKwp,
+      },
+    });
+  };
+
+  return (
+    <div className="border-t border-slate-800 pt-3 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-amber-300">
+          <Sun className="w-3.5 h-3.5 shrink-0" />
+          <span>Distributed Rooftop Solar PV</span>
+        </div>
+        <span
+          className={`text-[10px] font-medium px-2 py-0.5 rounded border ${
+            status === 'Islanded (Microgrid Sync)'
+              ? 'bg-cyan-950/50 border-cyan-700/60 text-cyan-200'
+              : isGenerating
+              ? 'bg-emerald-950/50 border-emerald-700/60 text-emerald-300'
+              : isIsolated
+              ? 'bg-rose-950/50 border-rose-700/60 text-rose-300'
+              : 'bg-slate-800/80 border-slate-700 text-slate-300'
+          }`}
+        >
+          {status}
+        </span>
+      </div>
+
+      <div className="bg-[#07090E] border border-slate-800 rounded p-2.5 space-y-1 text-[11px]">
+        <div className="flex justify-between gap-2">
+          <span className="text-slate-400">Building Type</span>
+          <span className="text-slate-200 font-medium text-right">{spec.buildingTypeLabel}</span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className="text-slate-400">Network Tie</span>
+          <span className="text-cyan-300 text-right">
+            {spec.connectionScope === 'microgrid_direct'
+              ? `Microgrid Bus ${spec.busId}`
+              : `Community Solar Tie (${spec.feederId})`}
+          </span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className="text-slate-400">Smart Meter</span>
+          <span className="font-mono-tabular text-slate-200">{spec.smartMeterId} (Bidirectional)</span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className="text-slate-400">Isolation Breaker</span>
+          <span className="font-mono-tabular text-slate-200">
+            {spec.breakerId} · {telemetry?.breakerClosed ? 'Closed' : 'Open'}
+          </span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <MetricCell
+          label="Installed PV Capacity"
+          value={`${(fleetEnabled ? currentCapacityKwp : 0).toFixed(1)} kWp`}
+          accent="text-amber-300"
+        />
+        <MetricCell
+          label="Current Generation"
+          value={`${(telemetry?.generationKw ?? 0).toFixed(2)} kW`}
+          accent={isGenerating ? 'text-emerald-400' : 'text-slate-300'}
+        />
+        <MetricCell
+          label="Daily Generation (24h)"
+          value={`${(daily?.dailyGenerationKwh ?? 0).toFixed(1)} kWh`}
+        />
+        <MetricCell
+          label="Building Load"
+          value={`${(telemetry?.localDemandKw ?? 0).toFixed(1)} kW`}
+        />
+        <MetricCell
+          label="Local Self-Consumed"
+          value={`${(telemetry?.localConsumedKw ?? 0).toFixed(2)} kW`}
+          accent="text-emerald-400"
+        />
+        <MetricCell
+          label="Exported to Network"
+          value={`${(telemetry?.exportedKw ?? 0).toFixed(2)} kW`}
+          accent="text-cyan-300"
+        />
+      </div>
+
+      <div className="bg-[#07090E] border border-slate-800 rounded p-2.5 space-y-2">
+        <div className="flex items-center justify-between text-[11px]">
+          <label htmlFor={`rpv-cap-slider-${spec.buildingId}`} className="text-slate-300">
+            Adjust Rooftop PV Size
+          </label>
+          <div className="flex items-center gap-2">
+            <span className="font-mono-tabular text-amber-300">{currentCapacityKwp} kWp</span>
+            {currentCapacityKwp !== spec.defaultCapacityKwp && (
+              <button
+                type="button"
+                onClick={() => handleCapacitySlider(spec.defaultCapacityKwp)}
+                className="text-[10px] text-cyan-400 hover:text-cyan-300 underline"
+              >
+                Reset ({spec.defaultCapacityKwp})
+              </button>
+            )}
+          </div>
+        </div>
+        <input
+          id={`rpv-cap-slider-${spec.buildingId}`}
+          type="range"
+          min={0}
+          max={80}
+          step={1}
+          disabled={!fleetEnabled}
+          value={currentCapacityKwp}
+          onChange={(e) => handleCapacitySlider(Number(e.target.value))}
+          className="w-full h-1.5 bg-slate-800 rounded appearance-none cursor-pointer accent-amber-500 disabled:opacity-50"
+        />
+      </div>
+
+      <p className="text-[10px] text-amber-300/85 bg-[#07090E] border border-amber-900/50 rounded p-2 leading-relaxed">
+        Representative rooftop PV sizing & inverter model ({spec.tiltDeg}° {spec.mountType.replace('_', ' ')}). Energy storage remains a shared centralized LiFePO4 BESS asset.
+      </p>
+    </div>
+  );
+};

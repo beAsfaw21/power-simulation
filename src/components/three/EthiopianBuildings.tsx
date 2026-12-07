@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { RooftopPvSiteTelemetry } from '../../types/microgrid';
 import {
   getCompoundLawnMaterial,
   getConcreteTrimMaterial,
@@ -7,13 +8,17 @@ import {
   getGravelPadMaterial,
   getPaverBlockMaterial,
   getShopSignTexture,
-  getSolarPanelMaterial,
   getStuccoMaterial,
 } from './proceduralMaterials';
+import {
+  RooftopPvAssembly,
+  RooftopPvWallEquipment,
+} from './RooftopPvAssembly';
 
 export interface BuildingRenderProps {
   windowEmissive: string;
   windowIntensity: number;
+  pvSiteTelemetry?: RooftopPvSiteTelemetry;
 }
 
 // Microgrid wall-mounted AMI smart meter & gooseneck weatherhead service conduit (ONLY for microgrid buildings)
@@ -190,10 +195,10 @@ const EntranceDoorway: React.FC<{
 export const HealthCentreModel: React.FC<BuildingRenderProps> = ({
   windowEmissive,
   windowIntensity,
+  pvSiteTelemetry,
 }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial('#EDE8DF'), []);
   const roofMat = useMemo(() => getCorrugatedIronMaterial('#0F766E', 0.4), []);
-  const pvMat = useMemo(() => getSolarPanelMaterial(true), []);
   const paverMat = useMemo(() => getPaverBlockMaterial(5, 4), []);
   const trimMat = useMemo(() => getConcreteTrimMaterial(), []);
   const signTex = useMemo(() => getShopSignTexture('ADAMA DISTRICT HEALTH CENTRE', '#0F766E', '#FFFFFF'), []);
@@ -241,12 +246,16 @@ export const HealthCentreModel: React.FC<BuildingRenderProps> = ({
         <boxGeometry args={[13.6, 0.24, 7.6]} />
         <primitive object={roofMat} attach="material" />
       </mesh>
-      {[-3.6, 0, 3.6].map((px, i) => (
-        <mesh key={i} position={[px, 5.22, -1.0]} rotation={[0.18, 0, 0]} castShadow>
-          <boxGeometry args={[2.8, 0.08, 2.1]} />
-          <primitive object={pvMat} attach="material" />
-        </mesh>
-      ))}
+      <RooftopPvAssembly
+        position={[-1.4, 5.07, -0.95]}
+        rotation={[0.07, 0, 0]}
+        rows={2}
+        cols={4}
+        panelWidth={1.75}
+        panelDepth={1.15}
+        mountType="pitched_flush"
+        siteTelemetry={pvSiteTelemetry}
+      />
       {/* Sintex Water Tank on steel stand */}
       <mesh position={[5.0, 5.55, -3.2]} castShadow>
         <cylinderGeometry args={[0.75, 0.75, 1.3, 14]} />
@@ -294,6 +303,7 @@ export const HealthCentreModel: React.FC<BuildingRenderProps> = ({
       ))}
       <EntranceDoorway position={[0, 0.28, 2.02]} width={1.6} height={2.1} />
       <ServiceMeterBox position={[-6.46, 1.5, 0.8]} />
+      <RooftopPvWallEquipment position={[-6.43, 1.55, -3.5]} rotationY={-Math.PI / 2} siteTelemetry={pvSiteTelemetry} />
     </group>
   );
 };
@@ -491,10 +501,10 @@ export const CommunityCentreModel: React.FC<BuildingRenderProps> = ({
 export const PrimarySchoolModel: React.FC<BuildingRenderProps> = ({
   windowEmissive,
   windowIntensity,
+  pvSiteTelemetry,
 }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial('#E6DFD3'), []);
   const roofMat = useMemo(() => getCorrugatedIronMaterial('#8E3B2E', 0.4), []);
-  const pvMat = useMemo(() => getSolarPanelMaterial(true), []);
   const lawnMat = useMemo(() => getCompoundLawnMaterial(), []);
   const trimMat = useMemo(() => getConcreteTrimMaterial(), []);
   const signTex = useMemo(() => getShopSignTexture('ADAMA PRIMARY SCHOOL', '#8E3B2E', '#FFFFFF'), []);
@@ -532,12 +542,16 @@ export const PrimarySchoolModel: React.FC<BuildingRenderProps> = ({
         <boxGeometry args={[16.2, 0.26, 5.6]} />
         <primitive object={roofMat} attach="material" />
       </mesh>
-      {[-3.2, 0.6, 4.4].map((px, i) => (
-        <mesh key={i} position={[px, 3.96, -2.2]} rotation={[0.18, 0, 0]} castShadow>
-          <boxGeometry args={[2.8, 0.08, 2.0]} />
-          <primitive object={pvMat} attach="material" />
-        </mesh>
-      ))}
+      <RooftopPvAssembly
+        position={[0.4, 3.83, -2.5]}
+        rotation={[0.1, 0, 0]}
+        rows={2}
+        cols={5}
+        panelWidth={1.75}
+        panelDepth={1.08}
+        mountType="pitched_flush"
+        siteTelemetry={pvSiteTelemetry}
+      />
       <mesh position={[0.4, 3.05, -0.15]}>
         <planeGeometry args={[5.2, 0.56]} />
         <meshBasicMaterial map={signTex} />
@@ -567,6 +581,7 @@ export const PrimarySchoolModel: React.FC<BuildingRenderProps> = ({
         <meshStandardMaterial color="#15803D" roughness={0.7} />
       </mesh>
       <ServiceMeterBox position={[-7.35, 1.4, -1.6]} />
+      <RooftopPvWallEquipment position={[-7.34, 1.5, -3.7]} rotationY={-Math.PI / 2} siteTelemetry={pvSiteTelemetry} />
     </group>
   );
 };
@@ -575,6 +590,7 @@ export const PrimarySchoolModel: React.FC<BuildingRenderProps> = ({
 export const MarketplaceModel: React.FC<BuildingRenderProps> = ({
   windowEmissive,
   windowIntensity,
+  pvSiteTelemetry,
 }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial('#D9CEBF'), []);
   const roofMat = useMemo(() => getCorrugatedIronMaterial('#475569', 0.45), []);
@@ -605,6 +621,16 @@ export const MarketplaceModel: React.FC<BuildingRenderProps> = ({
         <boxGeometry args={[14.8, 0.24, 5.2]} />
         <primitive object={roofMat} attach="material" />
       </mesh>
+      <RooftopPvAssembly
+        position={[0, 5.07, -3.0]}
+        rotation={[0.06, 0, 0]}
+        rows={2}
+        cols={5}
+        panelWidth={1.85}
+        panelDepth={1.12}
+        mountType="pitched_flush"
+        siteTelemetry={pvSiteTelemetry}
+      />
       {[-4.6, 0, 4.6].map((sx, idx) => (
         <React.Fragment key={idx}>
           <mesh position={[sx, 1.18, -0.77]}>
@@ -628,6 +654,7 @@ export const MarketplaceModel: React.FC<BuildingRenderProps> = ({
         </group>
       ))}
       <ServiceMeterBox position={[-7.16, 1.4, -1.6]} />
+      <RooftopPvWallEquipment position={[-7.13, 1.5, -3.8]} rotationY={-Math.PI / 2} siteTelemetry={pvSiteTelemetry} />
     </group>
   );
 };
@@ -637,7 +664,8 @@ export const ResidentialClusterModel: React.FC<{
   windowEmissive: string;
   windowIntensity: number;
   variant: string;
-}> = ({ windowEmissive, windowIntensity, variant }) => {
+  pvSiteTelemetry?: RooftopPvSiteTelemetry;
+}> = ({ windowEmissive, windowIntensity, variant, pvSiteTelemetry }) => {
   const isEast = variant === 'bldg_res_east';
   const offsets: { x: number; z: number; floors: 1 | 2 | 3 }[] = isEast
     ? [
@@ -739,6 +767,26 @@ export const ResidentialClusterModel: React.FC<{
               </mesh>
             )}
             <ServiceMeterBox position={[-2.65, 1.25, 1.0]} />
+            {variant === 'bldg_res_north' && (idx === 0 || idx === 1) && (
+              <>
+                <RooftopPvAssembly
+                  position={[0, wallH + 0.46, 1.32]}
+                  rotation={[0.344, 0, 0]}
+                  rows={1}
+                  cols={2}
+                  panelWidth={1.5}
+                  panelDepth={1.08}
+                  mountType="pitched_flush"
+                  siteTelemetry={pvSiteTelemetry}
+                  showCombinerBox={idx === 0}
+                />
+                <RooftopPvWallEquipment
+                  position={[-2.62, 1.35, -0.7]}
+                  rotationY={-Math.PI / 2}
+                  siteTelemetry={pvSiteTelemetry}
+                />
+              </>
+            )}
           </group>
         );
       })}

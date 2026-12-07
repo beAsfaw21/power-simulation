@@ -5,6 +5,11 @@ import {
   computeWeatherForTime,
 } from './astronomyAndWeather';
 import {
+  applyDistributedPvCurtailment,
+  computeDistributedRooftopPvStep,
+  getTotalInstalledRooftopPvKwp,
+} from './distributedRooftopPv';
+import {
   AssetHourAllocation,
   BuildingSector,
   DispatchStrategy,
@@ -488,18 +493,11 @@ export function runMicrogridSimulation(
       ambientTempC: weather.temperatureC,
     });
     const dustFactor = weather.condition === 'dusty' ? 0.94 : weather.rainfallMmPerHr > 1 ? 0.99 : 0.98;
-    const pvKw = Math.round(pvCalc.pvKw * dustFactor * 100) / 100;
+    const parkPvKw = Math.round(pvCalc.pvKw * dustFactor * 100) / 100;
     const cellTempC = pvCalc.cellTempC;
 
     const windSpeedMs = weather.windSpeedMs;
     const { windKw, rotorRpm, windStatus } = computeWindOutputKw(windSpeedMs, params);
-
-    // Deterministic synthetic AI forecast (~8-11% error band relative to actuals)
-    const forecastNoise = 1 + Math.sin(h * 1.37 + 0.5) * 0.085;
-    const windNoise = 1 + Math.cos(h * 1.15 + 0.3) * 0.11;
-    const forecastIrradianceWm2 = Math.max(0, Math.round(irradianceWm2 * forecastNoise * 10) / 10);
-    const pvForecastKw = Math.max(0, Math.round(pvKw * forecastNoise * 100) / 100);
-    const windForecastKw = Math.max(0, Math.round(windKw * windNoise * 100) / 100);
 
     // Slight thermal cooling demand increase during heatwaves (> 31°C)
     const heatCoolingMult = weather.temperatureC > 31 ? 1 + (weather.temperatureC - 31) * 0.015 : 1.0;
@@ -513,6 +511,41 @@ export function runMicrogridSimulation(
       return { asset, demandKw, floodIsolated };
     });
 
+    const microgridBuildingDemandsKw: Record<string, number> = {};
+    for (const d of assetDemands) {
+      microgridBuildingDemandsKw[d.asset.id] = d.floodIsolated ? 0 : d.demandKw;
+    }
+
+    const gridOnline = isGridAvailableAtHour(h, params);
+
+    const distributedPvPre = computeDistributedRooftopPvStep({
+      irradianceWm2,
+      solarAzimuthDeg: solar.azimuthDeg,
+      ambientTempC: weather.temperatureC,
+      weatherCondition: weather.condition,
+      rainfallMmPerHr: weather.rainfallMmPerHr,
+      hourOfDay,
+      gridConnected: gridOnline,
+      floodActive: params.floodSeverityActive,
+      params,
+      centralizedParkKw: parkPvKw,
+      microgridBuildingDemandsKw,
+    });
+
+    const distributedMicrogridContributionKw = distributedPvPre.sites.reduce((sum, s) => {
+      if (s.connectionScope === 'microgrid_direct') return sum + s.generationKw;
+      return sum + s.exportedKw;
+    }, 0);
+
+    const pvKw = Math.round((parkPvKw + distributedMicrogridContributionKw) * 100) / 100;
+
+    // Deterministic synthetic AI forecast (~8-11% error band relative to actuals)
+    const forecastNoise = 1 + Math.sin(h * 1.37 + 0.5) * 0.085;
+    const windNoise = 1 + Math.cos(h * 1.15 + 0.3) * 0.11;
+    const forecastIrradianceWm2 = Math.max(0, Math.round(irradianceWm2 * forecastNoise * 10) / 10);
+    const pvForecastKw = Math.max(0, Math.round(pvKw * forecastNoise * 100) / 100);
+    const windForecastKw = Math.max(0, Math.round(windKw * windNoise * 100) / 100);
+
     // Public street lighting turns on progressively as solar elevation drops below +4°
     const streetLightingLoadKw =
       Math.round((params.streetLightingPeakKw ?? 8) * solar.streetlightDimFactor * 100) / 100;
@@ -522,8 +555,6 @@ export function runMicrogridSimulation(
     const totalDemandKw =
       Math.round((totalBuildingDemand + controlLoad + streetLightingLoadKw) * 100) / 100;
     const forecastDemandKw = Math.round(totalDemandKw * (1 + Math.cos(h * 0.85) * 0.06) * 100) / 100;
-
-    const gridOnline = isGridAvailableAtHour(h, params);
 
     return {
       h,
@@ -537,7 +568,9 @@ export function runMicrogridSimulation(
       sunsetFormatted: solar.sunsetFormatted,
       weather,
       cellTempC,
+      parkPvKw,
       pvKw,
+      distributedPvPre,
       pvForecastKw,
       windSpeedMs,
       windKw,
@@ -804,6 +837,16 @@ export function runMicrogridSimulation(
     const avgCriticalLoadKw = Math.max(15, p1DemandKw + pre.controlLoad);
     const backupHours = Math.round(((storedEnergyKwh - minEnergyKwh) / avgCriticalLoadKw) * 10) / 10;
 
+    const pvCurtailRatio = pre.pvKw > 0.05 ? clamp(pvCurtailmentKw / pre.pvKw, 0, 1) : 0;
+    const distributedPvBase =
+      pvCurtailRatio > 0.001
+        ? applyDistributedPvCurtailment(pre.distributedPvPre, pvCurtailRatio)
+        : pre.distributedPvPre;
+    const distributedPv = {
+      ...distributedPvBase,
+      centralizedParkKw: Math.round(pre.parkPvKw * (1 - pvCurtailRatio) * 100) / 100,
+    };
+
     steps.push({
       hourIndex: h,
       hourOfDay: pre.hourOfDay,
@@ -868,6 +911,7 @@ export function runMicrogridSimulation(
       distributionLossesKw,
       networkStatus,
       allocations,
+      distributedPv,
     });
   }
 
@@ -954,8 +998,22 @@ function summarizeSimulation(
     maxDevPct = Math.max(maxDevPct, ...devs);
   }
 
+  const distributedRooftopCapacityKwp = Math.round(getTotalInstalledRooftopPvKwp(params) * 10) / 10;
+  const distributedRooftopGenerationKwh = steps.reduce(
+    (s, st) => s + (st.distributedPv?.totalGenerationKw ?? 0),
+    0
+  );
+  const distributedRooftopLocalConsumedKwh = steps.reduce(
+    (s, st) => s + (st.distributedPv?.totalLocalConsumedKw ?? 0),
+    0
+  );
+  const distributedRooftopExportedKwh = steps.reduce(
+    (s, st) => s + (st.distributedPv?.totalExportedKw ?? 0),
+    0
+  );
+
   // Economic Calculations (Annualized from simulated horizon)
-  const pvCapex = params.pvCapacityKwp * 950;
+  const pvCapex = params.pvCapacityKwp * 950 + distributedRooftopCapacityKwp * 1120;
   const windCapex = (params.windCapacityKw ?? 0) * 1850;
   const bessCapex = params.batteryCapacityKwh * 320;
   const bosCapex = 52000; // Transformers, SCADA/AI hub, switchgear, smart meters, feeders
@@ -982,6 +1040,10 @@ function summarizeSimulation(
   return {
     totalDemandKwh: Math.round(totalDemandKwh * 10) / 10,
     solarGenerationKwh: Math.round(solarGenerationKwh * 10) / 10,
+    distributedRooftopCapacityKwp,
+    distributedRooftopGenerationKwh: Math.round(distributedRooftopGenerationKwh * 10) / 10,
+    distributedRooftopLocalConsumedKwh: Math.round(distributedRooftopLocalConsumedKwh * 10) / 10,
+    distributedRooftopExportedKwh: Math.round(distributedRooftopExportedKwh * 10) / 10,
     windGenerationKwh: Math.round(windGenerationKwh * 10) / 10,
     gridImportKwh: Math.round(gridImportKwh * 10) / 10,
     gridExportKwh: Math.round(gridExportKwh * 10) / 10,

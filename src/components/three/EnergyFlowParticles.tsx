@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { Line } from '@react-three/drei';
 import { HourlySimulationStep, MicrogridAsset } from '../../types/microgrid';
+import { DISTRIBUTED_ROOFTOP_PV_SITES } from '../../engine/distributedRooftopPv';
 import {
   HV_TOWER_SPECS,
   ROUTED_FEEDER_SPANS,
@@ -421,6 +422,27 @@ export const EnergyFlowParticles: React.FC<{
         color: feederColor,
         powerKw: totalDownstreamKw * 0.14,
       });
+    }
+
+    // 8. Distributed Community Rooftop PV Exports to Collector / Microgrid Bus
+    if (step.distributedPv && step.distributedPv.totalExportedKw > 0.2) {
+      for (const siteTel of step.distributedPv.sites) {
+        if (siteTel.exportedKw <= 0.2) continue;
+        const spec = DISTRIBUTED_ROOFTOP_PV_SITES.find((s) => s.id === siteTel.siteId);
+        if (!spec) continue;
+        const midY = Math.max(spec.roofOriginWorld[1], spec.collectorTargetWorld[1]) + 3.0;
+        const midPt: [number, number, number] = [
+          (spec.roofOriginWorld[0] + spec.collectorTargetWorld[0]) / 2,
+          midY,
+          (spec.roofOriginWorld[2] + spec.collectorTargetWorld[2]) / 2,
+        ];
+        list.push({
+          id: `rpv_export_${spec.id}`,
+          points: [spec.roofOriginWorld, midPt, spec.collectorTargetWorld],
+          color: siteTel.connectionScope === 'microgrid_direct' ? FLOW_COLORS.pvToLoads : '#22D3EE',
+          powerKw: siteTel.exportedKw,
+        });
+      }
     }
 
     return list;

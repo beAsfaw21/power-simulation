@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import {
+  DistributedPvStepSummary,
+  RooftopPvSiteTelemetry,
+} from '../../types/microgrid';
+import {
   CONVENTIONAL_POLES,
   CONVENTIONAL_SPANS,
   CONVENTIONAL_TRANSFORMERS,
@@ -30,6 +34,10 @@ import {
   ConventionalMeterBox,
   FramedWindow,
 } from './EthiopianBuildings';
+import {
+  RooftopPvAssembly,
+  RooftopPvWallEquipment,
+} from './RooftopPvAssembly';
 import {
   AdamaStadiumModel,
   BusTerminalModel,
@@ -87,7 +95,8 @@ const ApartmentBuildingModel: React.FC<{
   spec: UrbanBuildingSpec;
   windowEmissive: string;
   windowIntensity: number;
-}> = ({ spec, windowEmissive, windowIntensity }) => {
+  pvSiteTelemetry?: RooftopPvSiteTelemetry;
+}> = ({ spec, windowEmissive, windowIntensity, pvSiteTelemetry }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial(spec.wallColor), [spec.wallColor]);
   const accentMat = useMemo(() => getStuccoMaterial(spec.accentColor), [spec.accentColor]);
   const trimMat = useMemo(() => getConcreteTrimMaterial(), []);
@@ -324,6 +333,31 @@ const ApartmentBuildingModel: React.FC<{
         </group>
       ))}
 
+      {/* Selected Participating Apartment Rooftop Solar PV (Tilted Flat-Roof Racking + Wall Inverter) */}
+      {(spec.id === 'apt_g6_adama_plaza' || spec.id === 'apt_g4_south_parkview') && (
+        <>
+          {[-5.5, 5.5].map((px, pi) => (
+            <RooftopPvAssembly
+              key={`apt_pv_${pi}`}
+              position={[px, 0.54 + totalWallH + 1.0, 2.8]}
+              rows={2}
+              cols={3}
+              panelWidth={1.8}
+              panelDepth={1.1}
+              mountType="flat_rack"
+              rackTiltDeg={12}
+              siteTelemetry={pvSiteTelemetry}
+              showCombinerBox={pi === 0}
+            />
+          ))}
+          <RooftopPvWallEquipment
+            position={[-bodyW / 2 - 0.04, 1.5, -0.4]}
+            rotationY={-Math.PI / 2}
+            siteTelemetry={pvSiteTelemetry}
+          />
+        </>
+      )}
+
       {/* Conventional Utility Analog Meter Cabinet (NO smart LEDs) */}
       <ConventionalMeterBox position={[-bodyW / 2 - 0.1, 1.4, 2.8]} rotationY={-Math.PI / 2} />
     </group>
@@ -335,7 +369,8 @@ const RealEstateHomeModel: React.FC<{
   spec: UrbanBuildingSpec;
   windowEmissive: string;
   windowIntensity: number;
-}> = ({ spec, windowEmissive, windowIntensity }) => {
+  pvSiteTelemetry?: RooftopPvSiteTelemetry;
+}> = ({ spec, windowEmissive, windowIntensity, pvSiteTelemetry }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial(spec.wallColor), [spec.wallColor]);
   const accentMat = useMemo(() => getStuccoMaterial(spec.accentColor), [spec.accentColor]);
   const roofMat = useMemo(() => getCorrugatedIronMaterial(spec.roofColor, 0.35), [spec.roofColor]);
@@ -453,6 +488,26 @@ const RealEstateHomeModel: React.FC<{
                 <cylinderGeometry args={[0.55, 0.55, 1.1, 10]} />
                 <meshStandardMaterial color="#0284C7" roughness={0.45} />
               </mesh>
+            )}
+            {/* Selected Participating Real-Estate Villa Rooftop PV */}
+            {spec.id === 're_villa_corner_1' && uIdx === 0 && (
+              <>
+                <RooftopPvAssembly
+                  position={[2.8, unitWallH + 0.41, 0.9]}
+                  rotation={[0.1, 0, 0]}
+                  rows={2}
+                  cols={3}
+                  panelWidth={1.68}
+                  panelDepth={1.12}
+                  mountType="pitched_flush"
+                  siteTelemetry={pvSiteTelemetry}
+                />
+                <RooftopPvWallEquipment
+                  position={[-uw / 2 - 0.04, 1.45, 2.2]}
+                  rotationY={-Math.PI / 2}
+                  siteTelemetry={pvSiteTelemetry}
+                />
+              </>
             )}
           </group>
         );
@@ -601,7 +656,8 @@ const CommercialCivicModel: React.FC<{
   spec: UrbanBuildingSpec;
   windowEmissive: string;
   windowIntensity: number;
-}> = ({ spec, windowEmissive, windowIntensity }) => {
+  pvSiteTelemetry?: RooftopPvSiteTelemetry;
+}> = ({ spec, windowEmissive, windowIntensity, pvSiteTelemetry }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial(spec.wallColor), [spec.wallColor]);
   const accentMat = useMemo(() => getStuccoMaterial(spec.accentColor), [spec.accentColor]);
   const roofMat = useMemo(() => getCorrugatedIronMaterial(spec.roofColor, 0.42), [spec.roofColor]);
@@ -855,6 +911,27 @@ const CommercialCivicModel: React.FC<{
         </mesh>
       )}
 
+      {/* Selected Commercial & Supermarket Rooftop PV */}
+      {spec.id === 'com_bank_supermarket' && (
+        <>
+          <RooftopPvAssembly
+            position={[0, 0.2 + wallH + 0.84, -1.2]}
+            rows={2}
+            cols={6}
+            panelWidth={1.85}
+            panelDepth={1.18}
+            mountType="flat_rack"
+            rackTiltDeg={12}
+            siteTelemetry={pvSiteTelemetry}
+          />
+          <RooftopPvWallEquipment
+            position={[-bodyW / 2 - 0.04, 1.5, -2.5]}
+            rotationY={-Math.PI / 2}
+            siteTelemetry={pvSiteTelemetry}
+          />
+        </>
+      )}
+
       <ConventionalMeterBox position={[-bodyW / 2 - 0.1, 1.4, 0.5]} rotationY={-Math.PI / 2} />
     </group>
   );
@@ -1000,7 +1077,8 @@ export const EthiopianUrbanDistricts: React.FC<{
   isNight: boolean;
   lightDimFactor?: number;
   visible: boolean;
-}> = ({ selectedId, onSelect, gridOnline, isNight, lightDimFactor, visible }) => {
+  distributedPv?: DistributedPvStepSummary;
+}> = ({ selectedId, onSelect, gridOnline, isNight, lightDimFactor, visible, distributedPv }) => {
   if (!visible) return null;
 
   // Surrounding city loses power on grid outage (conventional grid has NO islanding backup)
@@ -1014,6 +1092,7 @@ export const EthiopianUrbanDistricts: React.FC<{
     <group>
       {URBAN_BUILDINGS.map((b) => {
         const isSelected = selectedId === b.id;
+        const pvSiteTelemetry = distributedPv?.sites.find((s) => s.buildingId === b.id);
         return (
           <group
             key={b.id}
@@ -1040,7 +1119,7 @@ export const EthiopianUrbanDistricts: React.FC<{
                     36,
                   ]}
                 />
-                <meshBasicMaterial color={cityPowered ? '#94A3B8' : '#EF4444'} side={THREE.DoubleSide} />
+                <meshBasicMaterial color={pvSiteTelemetry ? '#22D3EE' : cityPowered ? '#94A3B8' : '#EF4444'} side={THREE.DoubleSide} />
               </mesh>
             )}
 
@@ -1048,13 +1127,23 @@ export const EthiopianUrbanDistricts: React.FC<{
               b.category === 'apartment_g4' ||
               b.category === 'apartment_g5' ||
               b.category === 'apartment_g6') && (
-              <ApartmentBuildingModel spec={b} windowEmissive={windowEmissive} windowIntensity={windowIntensity} />
+              <ApartmentBuildingModel
+                spec={b}
+                windowEmissive={windowEmissive}
+                windowIntensity={windowIntensity}
+                pvSiteTelemetry={pvSiteTelemetry}
+              />
             )}
             {(b.category === 'villa_3storey' ||
               b.category === 'villa_2storey' ||
               b.category === 'duplex_townhouse' ||
               b.category === 'townhouse_row') && (
-              <RealEstateHomeModel spec={b} windowEmissive={windowEmissive} windowIntensity={windowIntensity} />
+              <RealEstateHomeModel
+                spec={b}
+                windowEmissive={windowEmissive}
+                windowIntensity={windowIntensity}
+                pvSiteTelemetry={pvSiteTelemetry}
+              />
             )}
             {(b.category === 'ordinary_g0' ||
               b.category === 'ordinary_g1' ||
@@ -1065,7 +1154,12 @@ export const EthiopianUrbanDistricts: React.FC<{
               b.category === 'shops_cafe' ||
               b.category === 'commercial_plaza' ||
               b.category === 'cultural_worship') && (
-              <CommercialCivicModel spec={b} windowEmissive={windowEmissive} windowIntensity={windowIntensity} />
+              <CommercialCivicModel
+                spec={b}
+                windowEmissive={windowEmissive}
+                windowIntensity={windowIntensity}
+                pvSiteTelemetry={pvSiteTelemetry}
+              />
             )}
             {b.category === 'petrol_station' && (
               <PetrolStationModel
@@ -1081,6 +1175,7 @@ export const EthiopianUrbanDistricts: React.FC<{
                 windowEmissive={windowEmissive}
                 windowIntensity={windowIntensity}
                 cityPowered={cityPowered}
+                pvSiteTelemetry={pvSiteTelemetry}
               />
             )}
             {b.category === 'park_recreation' && (
@@ -1097,6 +1192,7 @@ export const EthiopianUrbanDistricts: React.FC<{
                 windowEmissive={windowEmissive}
                 windowIntensity={windowIntensity}
                 cityPowered={cityPowered}
+                pvSiteTelemetry={pvSiteTelemetry}
               />
             )}
             {b.category === 'school_campus' && (
@@ -1105,6 +1201,7 @@ export const EthiopianUrbanDistricts: React.FC<{
                 windowEmissive={windowEmissive}
                 windowIntensity={windowIntensity}
                 cityPowered={cityPowered}
+                pvSiteTelemetry={pvSiteTelemetry}
               />
             )}
             {b.category === 'school_pitch' && <SchoolPitchModel spec={b} />}
@@ -1114,6 +1211,7 @@ export const EthiopianUrbanDistricts: React.FC<{
                 windowEmissive={windowEmissive}
                 windowIntensity={windowIntensity}
                 cityPowered={cityPowered}
+                pvSiteTelemetry={pvSiteTelemetry}
               />
             )}
             {b.category === 'bus_terminal' && (

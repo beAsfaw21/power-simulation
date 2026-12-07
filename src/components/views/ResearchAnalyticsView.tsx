@@ -13,7 +13,7 @@ import {
   Legend,
   CartesianGrid,
 } from 'recharts';
-import { Image as ImageIcon } from 'lucide-react';
+import { Image as ImageIcon, Sun } from 'lucide-react';
 import { runMicrogridSimulation } from '../../engine/microgridEngine';
 import { SCENARIOS } from '../../data/adamaDefaults';
 import { SimulationParams, SimulationResult } from '../../types/microgrid';
@@ -22,6 +22,7 @@ import { exportSvgChartAsPng } from '../../utils/exportUtils';
 interface ResearchAnalyticsViewProps {
   result: SimulationResult;
   params: SimulationParams;
+  onOpenRooftopDashboard?: () => void;
 }
 
 type AnalyticsTab = 'technical' | 'economic' | 'resilience' | 'equity';
@@ -29,6 +30,7 @@ type AnalyticsTab = 'technical' | 'economic' | 'resilience' | 'equity';
 export const ResearchAnalyticsView: React.FC<ResearchAnalyticsViewProps> = ({
   result,
   params,
+  onOpenRooftopDashboard,
 }) => {
   const [tab, setTab] = useState<AnalyticsTab>('technical');
   const chartContainerRef = useRef<HTMLDivElement>(null);
@@ -184,6 +186,31 @@ export const ResearchAnalyticsView: React.FC<ResearchAnalyticsViewProps> = ({
               help="Remaining battery energy percentage at the end of the simulation window."
               accent="text-cyan-300"
             />
+          </div>
+
+          <div className="bg-[#0B0F17] border border-slate-800 rounded-md p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <Sun className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div className="text-xs">
+                <div className="font-medium text-slate-100">
+                  Distributed Community Rooftop Solar PV ({(m.distributedRooftopCapacityKwp ?? 0).toFixed(0)} kWp across 13 buildings)
+                </div>
+                <div className="text-[11px] text-slate-400 mt-0.5">
+                  Daily Rooftop Yield: <span className="font-mono-tabular text-amber-300">{(m.distributedRooftopGenerationKwh ?? 0).toFixed(1)} kWh</span> ·{' '}
+                  Local Self-Consumed: <span className="font-mono-tabular text-emerald-400">{(m.distributedRooftopLocalConsumedKwh ?? 0).toFixed(1)} kWh</span> ·{' '}
+                  Network Exported: <span className="font-mono-tabular text-cyan-300">{(m.distributedRooftopExportedKwh ?? 0).toFixed(1)} kWh</span>
+                </div>
+              </div>
+            </div>
+            {onOpenRooftopDashboard && (
+              <button
+                type="button"
+                onClick={onOpenRooftopDashboard}
+                className="px-3 py-1.5 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 text-xs font-medium whitespace-nowrap"
+              >
+                Open Rooftop Solar Dashboard
+              </button>
+            )}
           </div>
 
           <div ref={chartContainerRef} className="grid grid-cols-1 lg:grid-cols-2 gap-5">

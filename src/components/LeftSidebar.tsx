@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Box,
+  Sun,
   Map as MapIcon,
   Network,
   AlertTriangle,
@@ -20,6 +21,7 @@ interface LeftSidebarProps {
 
 const NAV_ITEMS: { id: AppView; label: string; sub: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'twin_3d', label: '3D Neighborhood', sub: 'Interactive digital twin', icon: Box },
+  { id: 'rooftop_solar', label: 'Rooftop Solar', sub: 'Distributed PV & prosumers', icon: Sun },
   { id: 'gis_map', label: 'GIS & GeoJSON', sub: 'Spatial layers & QGIS import', icon: MapIcon },
   { id: 'network', label: 'Electrical Network', sub: 'Buses, losses & EMS dispatch', icon: Network },
   { id: 'scenarios', label: 'Disaster Scenarios', sub: 'Scenarios A–I resilience', icon: AlertTriangle },

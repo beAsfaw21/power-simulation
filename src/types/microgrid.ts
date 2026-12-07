@@ -287,6 +287,107 @@ export interface SimulationParams {
   relativeHumidityPct?: number;
   visibilityKm?: number;
   streetLightingPeakKw?: number;
+
+  // Distributed Community Rooftop PV Extensions
+  rooftopPvEnabled?: boolean;
+  rooftopPvCapacitiesKwp?: Record<string, number>;
+}
+
+export type RooftopPvCategory =
+  | 'residential'
+  | 'apartment'
+  | 'daycare'
+  | 'school'
+  | 'university'
+  | 'commercial'
+  | 'stadium'
+  | 'health';
+
+export type RooftopPvInverterStatus =
+  | 'Generating (Grid-Tied)'
+  | 'Islanded (Microgrid Sync)'
+  | 'Anti-Islanding Isolated'
+  | 'Flood Isolated'
+  | 'Standby (Night)'
+  | 'Zero Output (Curtailment)';
+
+export type RooftopPvMountType = 'pitched_flush' | 'flat_rack' | 'canopy_array';
+
+export type RooftopPvConnectionScope = 'microgrid_direct' | 'community_solar_feeder';
+
+export interface RooftopPvSiteSpec {
+  id: string;
+  buildingId: string;
+  buildingName: string;
+  buildingTypeLabel: string;
+  category: RooftopPvCategory;
+  defaultCapacityKwp: number;
+  inverterRatedKw: number;
+  tiltDeg: number;
+  azimuthDeg: number;
+  mountType: RooftopPvMountType;
+  connectionScope: RooftopPvConnectionScope;
+  busId: 'B1_CRITICAL' | 'B2_COMMUNITY' | 'B3_RESIDENTIAL';
+  feederId: string;
+  smartMeterId: string;
+  breakerId: string;
+  estimatedBuildingPeakKw: number;
+  islandCapable: boolean;
+  floodExposed: boolean;
+  /** World-space position of the building center / collector tap point for export particle routing */
+  collectorTargetWorld: [number, number, number];
+  /** World-space roof center for power-flow origin */
+  roofOriginWorld: [number, number, number];
+  description: string;
+}
+
+export interface RooftopPvSiteTelemetry {
+  siteId: string;
+  buildingId: string;
+  buildingName: string;
+  buildingTypeLabel: string;
+  category: RooftopPvCategory;
+  connectionScope: RooftopPvConnectionScope;
+  busId: 'B1_CRITICAL' | 'B2_COMMUNITY' | 'B3_RESIDENTIAL';
+  feederId: string;
+  smartMeterId: string;
+  breakerId: string;
+  installedCapacityKwp: number;
+  potentialKw: number;
+  generationKw: number;
+  curtailedKw: number;
+  localDemandKw: number;
+  localConsumedKw: number;
+  exportedKw: number;
+  inverterStatus: RooftopPvInverterStatus;
+  breakerClosed: boolean;
+  smartMeterActive: boolean;
+}
+
+export interface DistributedPvCategoryBreakdown {
+  category: RooftopPvCategory;
+  label: string;
+  siteCount: number;
+  capacityKwp: number;
+  generationKw: number;
+  localConsumedKw: number;
+  exportedKw: number;
+}
+
+export interface DistributedPvStepSummary {
+  enabled: boolean;
+  centralizedParkKw: number;
+  totalCapacityKwp: number;
+  totalPotentialKw: number;
+  totalGenerationKw: number;
+  totalCurtailmentKw: number;
+  totalLocalConsumedKw: number;
+  totalExportedKw: number;
+  participatingDemandKw: number;
+  activeSiteCount: number;
+  totalSiteCount: number;
+  sites: RooftopPvSiteTelemetry[];
+  byCategory: DistributedPvCategoryBreakdown[];
 }
 
 export interface AssetHourAllocation {
@@ -385,6 +486,9 @@ export interface HourlySimulationStep {
 
   // Per-asset breakdown
   allocations: AssetHourAllocation[];
+
+  // Distributed Community Rooftop PV breakdown
+  distributedPv?: DistributedPvStepSummary;
 }
 
 export interface SimulationSummaryMetrics {
@@ -426,6 +530,10 @@ export interface SimulationSummaryMetrics {
     priority2Pct: number;
     priority3Pct: number;
   };
+  distributedRooftopCapacityKwp?: number;
+  distributedRooftopGenerationKwh?: number;
+  distributedRooftopLocalConsumedKwh?: number;
+  distributedRooftopExportedKwh?: number;
 }
 
 export interface PythonBackendLibraries {
@@ -550,6 +658,7 @@ export interface ImportedGeoFeature {
 
 export type AppView =
   | 'twin_3d'
+  | 'rooftop_solar'
   | 'gis_map'
   | 'network'
   | 'scenarios'

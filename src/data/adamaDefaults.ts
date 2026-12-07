@@ -7,6 +7,7 @@ import {
   ScenarioDefinition,
   SimulationParams,
 } from '../types/microgrid';
+import { getDefaultRooftopPvCapacitiesMap } from '../engine/distributedRooftopPv';
 
 export const DEFAULT_SIMULATION_PARAMS: SimulationParams = {
   // Solar PV (Adama Rift Valley high solar resource)
@@ -69,6 +70,10 @@ export const DEFAULT_SIMULATION_PARAMS: SimulationParams = {
   relativeHumidityPct: 40,
   visibilityKm: 24,
   streetLightingPeakKw: 8,
+
+  // Distributed Community Rooftop PV Extensions
+  rooftopPvEnabled: true,
+  rooftopPvCapacitiesKwp: getDefaultRooftopPvCapacitiesMap(),
 };
 
 export const ADAMA_ASSETS: MicrogridAsset[] = [
@@ -907,6 +912,15 @@ export const ASSUMPTIONS_REGISTER: AssumptionEntry[] = [
     provenance: 'GIS-derived data',
     basis: 'Assumed low-lying eastern drainage zone isolates Water Pump, Market, and East Residential block.',
     limitation: 'Placeholder hazard footprint until high-resolution Adama LiDAR/DEM flood hydrology is imported.',
+  },
+  {
+    id: 'asm_7',
+    parameter: 'Distributed Community Rooftop PV Fleet',
+    value: '276 kWp across 13 selected buildings',
+    unit: 'kWp (representative)',
+    provenance: 'User-defined assumptions',
+    basis: 'Selective community participation across residential, apartments, daycare, schools, university, supermarket, and stadium VIP canopy, with centralized shared BESS and IEEE 1547 anti-islanding protection on utility-side feeders.',
+    limitation: 'Representative/assumed installed capacities; actual roof structural audits, feeder hosting capacity, and EEU net-metering interconnection studies are required.',
   },
 ];
 

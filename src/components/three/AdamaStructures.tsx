@@ -311,12 +311,14 @@ export const Asset3DModel: React.FC<Asset3DModelProps> = ({
         );
       case 'building':
       default: {
+        const pvSiteTelemetry = step.distributedPv?.sites.find((s) => s.buildingId === asset.id);
         switch (asset.id) {
           case 'bldg_health_centre':
             return (
               <HealthCentreModel
                 windowEmissive={windowEmissive}
                 windowIntensity={windowIntensity}
+                pvSiteTelemetry={pvSiteTelemetry}
               />
             );
           case 'bldg_water_pump':
@@ -345,6 +347,7 @@ export const Asset3DModel: React.FC<Asset3DModelProps> = ({
               <PrimarySchoolModel
                 windowEmissive={windowEmissive}
                 windowIntensity={windowIntensity}
+                pvSiteTelemetry={pvSiteTelemetry}
               />
             );
           case 'bldg_marketplace':
@@ -352,6 +355,7 @@ export const Asset3DModel: React.FC<Asset3DModelProps> = ({
               <MarketplaceModel
                 windowEmissive={windowEmissive}
                 windowIntensity={windowIntensity}
+                pvSiteTelemetry={pvSiteTelemetry}
               />
             );
           default:
@@ -360,6 +364,7 @@ export const Asset3DModel: React.FC<Asset3DModelProps> = ({
                 windowEmissive={windowEmissive}
                 windowIntensity={windowIntensity}
                 variant={asset.id}
+                pvSiteTelemetry={pvSiteTelemetry}
               />
             );
         }
