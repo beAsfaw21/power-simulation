@@ -301,7 +301,8 @@ export type RooftopPvCategory =
   | 'university'
   | 'commercial'
   | 'stadium'
-  | 'health';
+  | 'health'
+  | 'civic';
 
 export type RooftopPvInverterStatus =
   | 'Generating (Grid-Tied)'

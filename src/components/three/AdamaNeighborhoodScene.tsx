@@ -30,7 +30,7 @@ import {
   EthiopianUrbanDistricts,
   PointOfCommonCouplingModel,
 } from './EthiopianUrbanDistricts';
-import { PCC_INTERTIE_SPEC } from '../../engine/urbanCityLayout';
+import { PCC_INTERTIE_SPEC, URBAN_BUILDINGS } from '../../engine/urbanCityLayout';
 import {
   CommunicationNetworkOverlay,
   EnergyFlowParticles,
@@ -76,6 +76,8 @@ export type CameraModeId =
   | 'real_estate'
   | 'stadium'
   | 'university'
+  | 'uni_ground'
+  | 'solar_closeup'
   | 'pcc'
   | 'transmission'
   | 'substation'
@@ -97,7 +99,9 @@ const CAMERA_MODES: Record<
   apartments: { pos: [10, 44, -76], target: [10, 9, -138], label: 'Apartments' },
   real_estate: { pos: [54, 36, 82], target: [62, 4, 132], label: 'Real Estate' },
   stadium: { pos: [172, 48, -12], target: [260, 6, -56], label: 'Stadium' },
-  university: { pos: [164, 46, -126], target: [240, 8, -202], label: 'University' },
+  university: { pos: [192, 74, -102], target: [226, 6, -200], label: 'University' },
+  uni_ground: { pos: [246, 9.5, -148], target: [248, 8, -206], label: 'Uni Campus' },
+  solar_closeup: { pos: [14, 31, -118], target: [26, 22, -138], label: 'Solar Close-Up' },
   pcc: { pos: [-74, 15, 58], target: [-87.5, 4.5, 44], label: 'PCC Intertie' },
   transmission: { pos: [-62, 34, 48], target: [-112, 14, -36], label: 'TX Corridor' },
   substation: { pos: [-78, 22, 74], target: [-112, 4.5, 44], label: 'Substation' },
@@ -152,6 +156,7 @@ const SceneEnvironmentAndRig: React.FC<{
   isPlaying: boolean;
   darkBackdrop: boolean;
   lightningFlash: number;
+  customFocusPose: { pos: [number, number, number]; target: [number, number, number]; nonce: number } | null;
 }> = ({
   step,
   solar,
@@ -163,6 +168,7 @@ const SceneEnvironmentAndRig: React.FC<{
   isPlaying,
   darkBackdrop,
   lightningFlash,
+  customFocusPose,
 }) => {
   const { gl, scene, camera, invalidate } = useThree();
   const controlsRef = useRef<OrbitControlsImpl>(null);
@@ -258,7 +264,13 @@ const SceneEnvironmentAndRig: React.FC<{
     desiredTargetRef.current.set(...preset.target);
     if (
       controlsRef.current &&
-      (isSoftwareGl || cameraMode === 'street' || cameraMode === 'ai_control' || cameraMode === 'pole_tx' || cameraMode === 'pcc')
+      (isSoftwareGl ||
+        cameraMode === 'street' ||
+        cameraMode === 'ai_control' ||
+        cameraMode === 'pole_tx' ||
+        cameraMode === 'pcc' ||
+        cameraMode === 'uni_ground' ||
+        cameraMode === 'solar_closeup')
     ) {
       camera.position.copy(desiredPosRef.current);
       controlsRef.current.target.copy(desiredTargetRef.current);
@@ -269,6 +281,21 @@ const SceneEnvironmentAndRig: React.FC<{
     }
     invalidate();
   }, [cameraMode, modeVersion, invalidate, isSoftwareGl, camera]);
+
+  useEffect(() => {
+    if (!customFocusPose) return;
+    desiredPosRef.current.set(...customFocusPose.pos);
+    desiredTargetRef.current.set(...customFocusPose.target);
+    if (controlsRef.current && isSoftwareGl) {
+      camera.position.copy(desiredPosRef.current);
+      controlsRef.current.target.copy(desiredTargetRef.current);
+      controlsRef.current.update();
+      transitioningRef.current = false;
+    } else {
+      transitioningRef.current = true;
+    }
+    invalidate();
+  }, [customFocusPose, isSoftwareGl, camera, invalidate]);
 
   useFrame((_, delta) => {
     if (!controlsRef.current) return;
@@ -513,6 +540,7 @@ interface AdamaNeighborhoodSceneProps {
   isPlaying: boolean;
   importedFeatures: ImportedGeoFeature[];
   showActualGisLayer: boolean;
+  focusRequest?: { buildingId: string; nonce: number } | null;
 }
 
 export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
@@ -531,6 +559,7 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
   isPlaying,
   importedFeatures,
   showActualGisLayer,
+  focusRequest = null,
 }) => {
   const isSoftwareGl = useMemo(() => detectSoftwareWebGL(), []);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -546,6 +575,31 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
   const [measurePoints, setMeasurePoints] = useState<[number, number, number][]>([]);
   const [contextLost, setContextLost] = useState(false);
   const [lightningFlash, setLightningFlash] = useState(0);
+
+  const customFocusPose = useMemo(() => {
+    if (!focusRequest) return null;
+    const urban = URBAN_BUILDINGS.find((b) => b.id === focusRequest.buildingId);
+    if (urban) {
+      const [bx, , bz] = urban.position;
+      const [bw, bh, bd] = urban.footprint;
+      const roofY = Math.max(4, bh * 0.72);
+      return {
+        pos: [bx - Math.max(14, bw * 0.6), bh + Math.max(12, bw * 0.52), bz + Math.max(18, bd * 0.95)] as [number, number, number],
+        target: [bx, roofY, bz] as [number, number, number],
+        nonce: focusRequest.nonce,
+      };
+    }
+    const core = assets.find((a) => a.id === focusRequest.buildingId);
+    if (core) {
+      const [bx, , bz] = core.position;
+      return {
+        pos: [bx - 16, 17, bz + 20] as [number, number, number],
+        target: [bx, 4.5, bz] as [number, number, number],
+        nonce: focusRequest.nonce,
+      };
+    }
+    return null;
+  }, [focusRequest, assets]);
 
   const solar = useMemo(
     () =>
@@ -693,6 +747,7 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
             isPlaying={isPlaying}
             darkBackdrop={!showTerrain || undergroundView}
             lightningFlash={lightningFlash}
+            customFocusPose={customFocusPose}
           />
 
           <WeatherEffects3D

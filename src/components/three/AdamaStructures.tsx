@@ -340,6 +340,7 @@ export const Asset3DModel: React.FC<Asset3DModelProps> = ({
               <CommunityCentreModel
                 windowEmissive={windowEmissive}
                 windowIntensity={windowIntensity}
+                pvSiteTelemetry={pvSiteTelemetry}
               />
             );
           case 'bldg_school':

@@ -51,6 +51,7 @@ import {
   SchoolPitchModel,
   UniversityCampusBuildingModel,
 } from './PublicCivicDistricts';
+import { AdamaUniversityCampusGrounds } from './AdamaUniversityCampus';
 
 // Multi-part composite parked vehicle (wheels, body chassis, glazed cabin, headlights)
 export const CompositeParkedCar: React.FC<{
@@ -334,18 +335,22 @@ const ApartmentBuildingModel: React.FC<{
       ))}
 
       {/* Selected Participating Apartment Rooftop Solar PV (Tilted Flat-Roof Racking + Wall Inverter) */}
-      {(spec.id === 'apt_g6_adama_plaza' || spec.id === 'apt_g4_south_parkview') && (
+      {(spec.id === 'apt_g6_adama_plaza' ||
+        spec.id === 'apt_g5_oasis_res' ||
+        spec.id === 'apt_g6_south_gateway' ||
+        spec.id === 'apt_g4_south_parkview') && (
         <>
-          {[-5.5, 5.5].map((px, pi) => (
+          {[-5.6, 5.6].map((px, pi) => (
             <RooftopPvAssembly
               key={`apt_pv_${pi}`}
-              position={[px, 0.54 + totalWallH + 1.0, 2.8]}
+              position={[px, 0.54 + totalWallH + 1.02, 2.8]}
+              rotation={[0, Math.abs(spec.rotationY - Math.PI) < 0.2 ? Math.PI : 0, 0]}
               rows={2}
-              cols={3}
-              panelWidth={1.8}
-              panelDepth={1.1}
+              cols={4}
+              panelWidth={1.75}
+              panelDepth={1.18}
               mountType="flat_rack"
-              rackTiltDeg={12}
+              rackTiltDeg={16}
               siteTelemetry={pvSiteTelemetry}
               showCombinerBox={pi === 0}
             />
@@ -437,17 +442,45 @@ const RealEstateHomeModel: React.FC<{
               <meshStandardMaterial color="#0F172A" transparent opacity={0.62} metalness={0.6} roughness={0.2} />
             </mesh>
 
-            {/* Roof Slab or Modern Pitched Roof */}
+            {/* Roof Slab or Modern Pitched Roof (with Nested Rooftop PV for Selected Villas) */}
             {spec.roofType === 'parapet_slab' ? (
-              <mesh position={[0, unitWallH + 0.36, 0]} castShadow>
-                <boxGeometry args={[uw + 0.3, 0.72, houseD + 0.3]} />
-                <primitive object={accentMat} attach="material" />
-              </mesh>
+              <>
+                <mesh position={[0, unitWallH + 0.36, 0]} castShadow>
+                  <boxGeometry args={[uw + 0.3, 0.72, houseD + 0.3]} />
+                  <primitive object={accentMat} attach="material" />
+                </mesh>
+                {(spec.id === 're_villa_exec_2' || spec.id === 're_villa_3storey_4') && uIdx === 0 && (
+                  <RooftopPvAssembly
+                    position={[1.8, unitWallH + 0.74, 2.1]}
+                    rotation={[0, Math.abs(spec.rotationY - Math.PI) < 0.2 ? Math.PI : 0, 0]}
+                    rows={2}
+                    cols={4}
+                    panelWidth={1.85}
+                    panelDepth={1.18}
+                    mountType="flat_rack"
+                    rackTiltDeg={16}
+                    siteTelemetry={pvSiteTelemetry}
+                  />
+                )}
+              </>
             ) : (
-              <mesh position={[0, unitWallH + 0.38, 0]} rotation={[0.1, 0, 0]} castShadow>
-                <boxGeometry args={[uw + 0.9, 0.24, houseD + 1.0]} />
-                <primitive object={roofMat} attach="material" />
-              </mesh>
+              <group position={[0, unitWallH + 0.38, 0]} rotation={[0.1, 0, 0]}>
+                <mesh castShadow>
+                  <boxGeometry args={[uw + 0.9, 0.24, houseD + 1.0]} />
+                  <primitive object={roofMat} attach="material" />
+                </mesh>
+                {(spec.id === 're_villa_corner_1' || spec.id === 're_villa_garden_3') && uIdx === 0 && (
+                  <RooftopPvAssembly
+                    position={[1.4, 0.125, 1.4]}
+                    rows={2}
+                    cols={4}
+                    panelWidth={1.85}
+                    panelDepth={1.18}
+                    mountType="pitched_flush"
+                    siteTelemetry={pvSiteTelemetry}
+                  />
+                )}
+              </group>
             )}
 
             {/* Floor 1 & Upper Floor Framed Windows */}
@@ -489,26 +522,18 @@ const RealEstateHomeModel: React.FC<{
                 <meshStandardMaterial color="#0284C7" roughness={0.45} />
               </mesh>
             )}
-            {/* Selected Participating Real-Estate Villa Rooftop PV */}
-            {spec.id === 're_villa_corner_1' && uIdx === 0 && (
-              <>
-                <RooftopPvAssembly
-                  position={[2.8, unitWallH + 0.41, 0.9]}
-                  rotation={[0.1, 0, 0]}
-                  rows={2}
-                  cols={3}
-                  panelWidth={1.68}
-                  panelDepth={1.12}
-                  mountType="pitched_flush"
-                  siteTelemetry={pvSiteTelemetry}
-                />
+            {/* Wall-mounted inverter + conduit on participating villas */}
+            {(spec.id === 're_villa_corner_1' ||
+              spec.id === 're_villa_exec_2' ||
+              spec.id === 're_villa_garden_3' ||
+              spec.id === 're_villa_3storey_4') &&
+              uIdx === 0 && (
                 <RooftopPvWallEquipment
                   position={[-uw / 2 - 0.04, 1.45, 2.2]}
                   rotationY={-Math.PI / 2}
                   siteTelemetry={pvSiteTelemetry}
                 />
-              </>
-            )}
+              )}
           </group>
         );
       })}
@@ -530,7 +555,8 @@ const OrdinaryHouseModel: React.FC<{
   spec: UrbanBuildingSpec;
   windowEmissive: string;
   windowIntensity: number;
-}> = ({ spec, windowEmissive, windowIntensity }) => {
+  pvSiteTelemetry?: RooftopPvSiteTelemetry;
+}> = ({ spec, windowEmissive, windowIntensity, pvSiteTelemetry }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial(spec.wallColor), [spec.wallColor]);
   const accentMat = useMemo(() => getStuccoMaterial(spec.accentColor), [spec.accentColor]);
   const roofMat = useMemo(() => getCorrugatedIronMaterial(spec.roofColor, 0.42), [spec.roofColor]);
@@ -543,6 +569,7 @@ const OrdinaryHouseModel: React.FC<{
   const hw = w - 2.6;
   const hd = d - 3.6;
   const wallH = spec.floors >= 2 ? 5.2 : 2.85;
+  const hasFlatSolarTerrace = spec.id === 'ord_west_n2';
 
   return (
     <group>
@@ -564,8 +591,34 @@ const OrdinaryHouseModel: React.FC<{
         <meshStandardMaterial color="#57534E" roughness={0.92} />
       </mesh>
 
-      {/* Corrugated Hipped or Gable Qorqoro Roof */}
-      {spec.roofType === 'hipped_corrugated' ? (
+      {/* Flat Concrete Roof Terrace w/ Solar PV OR Corrugated Hipped/Gable Qorqoro Roof */}
+      {hasFlatSolarTerrace ? (
+        <>
+          <mesh position={[0, 0.14 + wallH + 0.22, -0.5]} castShadow>
+            <boxGeometry args={[hw + 0.24, 0.44, hd + 0.24]} />
+            <primitive object={accentMat} attach="material" />
+          </mesh>
+          <mesh position={[-hw * 0.32, 0.14 + wallH + 0.85, -0.5 - hd * 0.28]} castShadow>
+            <cylinderGeometry args={[0.45, 0.45, 0.85, 10]} />
+            <meshStandardMaterial color="#0284C7" roughness={0.45} />
+          </mesh>
+          <RooftopPvAssembly
+            position={[0.7, 0.14 + wallH + 0.45, -0.2]}
+            rows={2}
+            cols={3}
+            panelWidth={1.65}
+            panelDepth={1.08}
+            mountType="flat_rack"
+            rackTiltDeg={18}
+            siteTelemetry={pvSiteTelemetry}
+          />
+          <RooftopPvWallEquipment
+            position={[-hw / 2 - 0.04, 1.35, -1.2]}
+            rotationY={-Math.PI / 2}
+            siteTelemetry={pvSiteTelemetry}
+          />
+        </>
+      ) : spec.roofType === 'hipped_corrugated' ? (
         <mesh position={[0, 0.14 + wallH + 0.65, -0.5]} rotation={[0, Math.PI / 4, 0]} castShadow>
           <coneGeometry args={[Math.max(hw, hd) * 0.78, 1.35, 4]} />
           <primitive object={roofMat} attach="material" />
@@ -1090,6 +1143,11 @@ export const EthiopianUrbanDistricts: React.FC<{
 
   return (
     <group>
+      <AdamaUniversityCampusGrounds
+        windowEmissive={windowEmissive}
+        windowIntensity={windowIntensity}
+        cityPowered={cityPowered}
+      />
       {URBAN_BUILDINGS.map((b) => {
         const isSelected = selectedId === b.id;
         const pvSiteTelemetry = distributedPv?.sites.find((s) => s.buildingId === b.id);
@@ -1148,7 +1206,12 @@ export const EthiopianUrbanDistricts: React.FC<{
             {(b.category === 'ordinary_g0' ||
               b.category === 'ordinary_g1' ||
               b.category === 'ordinary_mixed') && (
-              <OrdinaryHouseModel spec={b} windowEmissive={windowEmissive} windowIntensity={windowIntensity} />
+              <OrdinaryHouseModel
+                spec={b}
+                windowEmissive={windowEmissive}
+                windowIntensity={windowIntensity}
+                pvSiteTelemetry={pvSiteTelemetry}
+              />
             )}
             {(b.category === 'supermarket_bank' ||
               b.category === 'shops_cafe' ||
@@ -1244,6 +1307,7 @@ export const EthiopianUrbanDistricts: React.FC<{
                 windowEmissive={windowEmissive}
                 windowIntensity={windowIntensity}
                 cityPowered={cityPowered}
+                pvSiteTelemetry={pvSiteTelemetry}
               />
             )}
             {b.category === 'orthodox_church' && (

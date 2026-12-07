@@ -114,6 +114,7 @@ export const CommunityRooftopSolarView: React.FC<CommunityRooftopSolarViewProps>
           school: 'Schools',
           commercial: 'Commercial',
           health: 'Health Clinic',
+          civic: 'Public Hall',
           residential: 'Residential',
           daycare: 'Daycare',
         };
@@ -218,7 +219,7 @@ export const CommunityRooftopSolarView: React.FC<CommunityRooftopSolarViewProps>
               Representative Community Rooftop Sizing & Selective Participation Model
             </div>
             <p className="text-[11px] text-amber-200/80 leading-relaxed">
-              Only 13 selected buildings host rooftop solar PV. Surrounding ordinary residential houses, non-selected apartments (A1/A2/A4–A9/A11–A12), university science labs, and neighboring clinics remain conventional grid consumers with 0 kWp PV. Capacities and building load curves are transparent research assumptions.
+              {rooftopSummary.totalSiteCount} participating buildings (~38% illustrative research adoption) host rooftop or carport solar PV—including Adama University campus buildings, selected apartments, villas, schools, markets, public halls, and Adama Stadium. Remaining residential homes, non-selected apartments, University Faculty & Cafeteria blocks, and neighboring clinics stay conventional grid consumers with 0 kWp PV.
             </p>
           </div>
         </div>
@@ -260,6 +261,76 @@ export const CommunityRooftopSolarView: React.FC<CommunityRooftopSolarViewProps>
           accent={currentStep.gridConnected ? 'text-slate-100' : 'text-amber-300'}
         />
       </div>
+
+      {/* Adama University Campus Solar Generation Summary */}
+      {(() => {
+        const uniSites = rooftopSummary.sites.filter((s) => s.category === 'university');
+        if (uniSites.length === 0) return null;
+        const uniCapKwp = uniSites.reduce((acc, s) => acc + s.installedCapacityKwp, 0);
+        const uniGenKw = uniSites.reduce((acc, s) => acc + s.generationKw, 0);
+        const uniLocalKw = uniSites.reduce((acc, s) => acc + s.localConsumedKw, 0);
+        const uniExportKw = uniSites.reduce((acc, s) => acc + s.exportedKw, 0);
+        const uniDailyKwh = uniSites.reduce(
+          (acc, s) => acc + (dailyBySiteMap.get(s.buildingId)?.dailyGenerationKwh ?? 0),
+          0
+        );
+        return (
+          <div className="bg-[#0B0F17] border border-cyan-900/50 rounded-md p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-cyan-200">
+                  Adama University Campus Solar Generation ({uniCapKwp.toFixed(0)} kWp Across 4 of 6 Campus Buildings)
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Illustrative Adama campus solar integration: Lecture Halls, Central Library, Administration & Senate, and Engineering Labs generate daytime power while Faculty & Cafeteria blocks remain conventional grid loads.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-xs font-mono-tabular">
+                <span className="text-amber-300 font-semibold">{uniGenKw.toFixed(1)} kW live</span>
+                <span className="text-emerald-400">{uniLocalKw.toFixed(1)} kW campus use</span>
+                <span className="text-cyan-300">{uniExportKw.toFixed(1)} kW feeder export</span>
+                <span className="text-slate-300">{uniDailyKwh.toFixed(0)} kWh / 24h</span>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {uniSites.map((us) => {
+                const daily = dailyBySiteMap.get(us.buildingId);
+                return (
+                  <div
+                    key={us.siteId}
+                    className="bg-[#07090E] border border-slate-800 rounded p-2.5 flex flex-col justify-between gap-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-medium text-slate-100">{us.buildingName}</div>
+                        <div className="text-[10px] text-slate-400">{us.buildingTypeLabel}</div>
+                      </div>
+                      <span className="text-[11px] font-mono-tabular text-amber-300 font-semibold shrink-0">
+                        {us.installedCapacityKwp} kWp
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-mono-tabular text-slate-300">
+                      <span className="text-emerald-400">{us.generationKw.toFixed(1)} kW</span>
+                      <span>{daily ? `${daily.dailyGenerationKwh.toFixed(0)} kWh/d` : '—'}</span>
+                    </div>
+                    <div className="flex items-center justify-between pt-1 border-t border-slate-800/80">
+                      <span className="text-[10px] text-slate-500">{us.smartMeterId}</span>
+                      <button
+                        type="button"
+                        onClick={() => onInspectIn3D(us.buildingId)}
+                        className="px-2 py-0.5 rounded bg-slate-800 hover:bg-cyan-900/60 border border-slate-700 text-cyan-200 text-[10px] inline-flex items-center gap-1"
+                      >
+                        <Eye className="w-3 h-3" />
+                        <span>Inspect 3D</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

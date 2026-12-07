@@ -57,6 +57,7 @@ export default function App() {
     simulationDate: getTodayEthiopiaDateIso(),
   }));
   const [selectedAssetId, setSelectedAssetId] = useState<string>('solar_pv_park');
+  const [inspectFocusRequest, setInspectFocusRequest] = useState<{ buildingId: string; nonce: number } | null>(null);
 
   // Centralized 24-Hour Simulation Clock (Africa/Addis_Ababa)
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -515,6 +516,7 @@ export default function App() {
               isPlaying={isPlaying && activeView === 'twin_3d'}
               importedFeatures={importedGeoFeatures}
               showActualGisLayer={showActualGisLayer}
+              focusRequest={inspectFocusRequest}
             />
           </div>
 
@@ -588,6 +590,10 @@ export default function App() {
               onUpdateParams={handleUpdateParams}
               onInspectIn3D={(buildingId) => {
                 setSelectedAssetId(buildingId);
+                setInspectFocusRequest((prev) => ({
+                  buildingId,
+                  nonce: (prev?.nonce ?? 0) + 1,
+                }));
                 setActiveView('twin_3d');
               }}
             />

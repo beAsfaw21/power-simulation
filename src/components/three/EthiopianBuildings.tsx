@@ -448,6 +448,7 @@ export const ShelterModel: React.FC<BuildingRenderProps> = ({
 export const CommunityCentreModel: React.FC<BuildingRenderProps> = ({
   windowEmissive,
   windowIntensity,
+  pvSiteTelemetry,
 }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial('#D9E0E6'), []);
   const roofMat = useMemo(() => getCorrugatedIronMaterial('#334155', 0.45), []);
@@ -466,10 +467,21 @@ export const CommunityCentreModel: React.FC<BuildingRenderProps> = ({
         <boxGeometry args={[10.4, 3.4, 6.8]} />
         <primitive object={stuccoMat} attach="material" />
       </mesh>
-      <mesh position={[0, 3.85, -0.3]} rotation={[0.06, 0, 0]} castShadow>
-        <boxGeometry args={[11.2, 0.28, 7.6]} />
-        <primitive object={roofMat} attach="material" />
-      </mesh>
+      <group position={[0, 3.85, -0.3]} rotation={[0.06, 0, 0]}>
+        <mesh castShadow>
+          <boxGeometry args={[11.2, 0.28, 7.6]} />
+          <primitive object={roofMat} attach="material" />
+        </mesh>
+        <RooftopPvAssembly
+          position={[0, 0.145, 0.4]}
+          rows={2}
+          cols={4}
+          panelWidth={1.85}
+          panelDepth={1.15}
+          mountType="pitched_flush"
+          siteTelemetry={pvSiteTelemetry}
+        />
+      </group>
       {/* Front Entrance Veranda Portico */}
       <mesh position={[0, 2.7, 3.7]} castShadow>
         <boxGeometry args={[4.4, 0.22, 1.7]} />
@@ -493,6 +505,7 @@ export const CommunityCentreModel: React.FC<BuildingRenderProps> = ({
       ))}
       <EntranceDoorway position={[0, 0.28, 3.13]} width={1.5} height={2.15} />
       <ServiceMeterBox position={[-5.24, 1.4, 1.0]} />
+      <RooftopPvWallEquipment position={[-5.22, 1.5, -1.6]} rotationY={-Math.PI / 2} siteTelemetry={pvSiteTelemetry} />
     </group>
   );
 };
@@ -538,20 +551,21 @@ export const PrimarySchoolModel: React.FC<BuildingRenderProps> = ({
           <primitive object={trimMat} attach="material" />
         </mesh>
       ))}
-      <mesh position={[0.4, 3.7, -2.6]} rotation={[0.1, 0, 0]} castShadow>
-        <boxGeometry args={[16.2, 0.26, 5.6]} />
-        <primitive object={roofMat} attach="material" />
-      </mesh>
-      <RooftopPvAssembly
-        position={[0.4, 3.83, -2.5]}
-        rotation={[0.1, 0, 0]}
-        rows={2}
-        cols={5}
-        panelWidth={1.75}
-        panelDepth={1.08}
-        mountType="pitched_flush"
-        siteTelemetry={pvSiteTelemetry}
-      />
+      <group position={[0.4, 3.7, -2.6]} rotation={[0.1, 0, 0]}>
+        <mesh castShadow>
+          <boxGeometry args={[16.2, 0.26, 5.6]} />
+          <primitive object={roofMat} attach="material" />
+        </mesh>
+        <RooftopPvAssembly
+          position={[0, 0.135, 0.1]}
+          rows={2}
+          cols={5}
+          panelWidth={1.85}
+          panelDepth={1.12}
+          mountType="pitched_flush"
+          siteTelemetry={pvSiteTelemetry}
+        />
+      </group>
       <mesh position={[0.4, 3.05, -0.15]}>
         <planeGeometry args={[5.2, 0.56]} />
         <meshBasicMaterial map={signTex} />
@@ -617,20 +631,21 @@ export const MarketplaceModel: React.FC<BuildingRenderProps> = ({
         <planeGeometry args={[6.4, 0.54]} />
         <meshBasicMaterial map={signTex} />
       </mesh>
-      <mesh position={[0, 4.95, -3.0]} rotation={[0.06, 0, 0]} castShadow>
-        <boxGeometry args={[14.8, 0.24, 5.2]} />
-        <primitive object={roofMat} attach="material" />
-      </mesh>
-      <RooftopPvAssembly
-        position={[0, 5.07, -3.0]}
-        rotation={[0.06, 0, 0]}
-        rows={2}
-        cols={5}
-        panelWidth={1.85}
-        panelDepth={1.12}
-        mountType="pitched_flush"
-        siteTelemetry={pvSiteTelemetry}
-      />
+      <group position={[0, 4.95, -3.0]} rotation={[0.06, 0, 0]}>
+        <mesh castShadow>
+          <boxGeometry args={[14.8, 0.24, 5.2]} />
+          <primitive object={roofMat} attach="material" />
+        </mesh>
+        <RooftopPvAssembly
+          position={[0, 0.125, 0]}
+          rows={2}
+          cols={5}
+          panelWidth={1.85}
+          panelDepth={1.15}
+          mountType="pitched_flush"
+          siteTelemetry={pvSiteTelemetry}
+        />
+      </group>
       {[-4.6, 0, 4.6].map((sx, idx) => (
         <React.Fragment key={idx}>
           <mesh position={[sx, 1.18, -0.77]}>
@@ -732,10 +747,44 @@ export const ResidentialClusterModel: React.FC<{
                 <meshStandardMaterial color="#94A3B8" roughness={0.82} />
               </mesh>
             )}
-            <mesh position={[0, wallH + 0.42, 0]} rotation={[0, Math.PI / 4, 0]} castShadow>
-              <coneGeometry args={[3.95, 1.0, 4]} />
-              <primitive object={roofVariants[idx % roofVariants.length]} attach="material" />
-            </mesh>
+            {variant === 'bldg_res_north' && (idx === 0 || idx === 1) ? (
+              <>
+                <mesh position={[0, wallH + 0.42, -1.08]} rotation={[-0.28, 0, 0]} castShadow>
+                  <boxGeometry args={[5.8, 0.16, 2.45]} />
+                  <primitive object={roofVariants[idx % roofVariants.length]} attach="material" />
+                </mesh>
+                <mesh position={[0, wallH + 0.74, 0]}>
+                  <boxGeometry args={[5.85, 0.12, 0.24]} />
+                  <primitive object={roofVariants[idx % roofVariants.length]} attach="material" />
+                </mesh>
+                <group position={[0, wallH + 0.42, 1.08]} rotation={[0.28, 0, 0]}>
+                  <mesh castShadow>
+                    <boxGeometry args={[5.8, 0.16, 2.45]} />
+                    <primitive object={roofVariants[idx % roofVariants.length]} attach="material" />
+                  </mesh>
+                  <RooftopPvAssembly
+                    position={[0, 0.085, 0.05]}
+                    rows={1}
+                    cols={3}
+                    panelWidth={1.55}
+                    panelDepth={1.15}
+                    mountType="pitched_flush"
+                    siteTelemetry={pvSiteTelemetry}
+                    showCombinerBox={idx === 0}
+                  />
+                </group>
+                <RooftopPvWallEquipment
+                  position={[-2.62, 1.35, -0.7]}
+                  rotationY={-Math.PI / 2}
+                  siteTelemetry={pvSiteTelemetry}
+                />
+              </>
+            ) : (
+              <mesh position={[0, wallH + 0.42, 0]} rotation={[0, Math.PI / 4, 0]} castShadow>
+                <coneGeometry args={[3.95, 1.0, 4]} />
+                <primitive object={roofVariants[idx % roofVariants.length]} attach="material" />
+              </mesh>
+            )}
             <FramedWindow position={[-1.0, 1.35, 2.02]} width={1.3} height={0.85} windowEmissive={windowEmissive} windowIntensity={windowIntensity} />
             <FramedWindow position={[-1.0, 1.35, -2.02]} rotationY={Math.PI} width={1.3} height={0.85} windowEmissive={windowEmissive} windowIntensity={windowIntensity} />
             <EntranceDoorway position={[1.1, 0, 2.02]} width={0.9} height={1.9} doorColor="#5C4033" />
@@ -767,26 +816,6 @@ export const ResidentialClusterModel: React.FC<{
               </mesh>
             )}
             <ServiceMeterBox position={[-2.65, 1.25, 1.0]} />
-            {variant === 'bldg_res_north' && (idx === 0 || idx === 1) && (
-              <>
-                <RooftopPvAssembly
-                  position={[0, wallH + 0.46, 1.32]}
-                  rotation={[0.344, 0, 0]}
-                  rows={1}
-                  cols={2}
-                  panelWidth={1.5}
-                  panelDepth={1.08}
-                  mountType="pitched_flush"
-                  siteTelemetry={pvSiteTelemetry}
-                  showCombinerBox={idx === 0}
-                />
-                <RooftopPvWallEquipment
-                  position={[-2.62, 1.35, -0.7]}
-                  rotationY={-Math.PI / 2}
-                  siteTelemetry={pvSiteTelemetry}
-                />
-              </>
-            )}
           </group>
         );
       })}

@@ -12,38 +12,56 @@ import { runMicrogridSimulation } from './microgridEngine';
 import { evaluateInstantStepAtSecond } from './astronomyAndWeather';
 import { URBAN_BUILDINGS } from './urbanCityLayout';
 
-test('distributed rooftop PV selects 13 participating buildings totaling 276 kWp and leaves non-PV consumers excluded', () => {
-  assert.equal(DISTRIBUTED_ROOFTOP_PV_SITES.length, 13);
+test('distributed rooftop PV selects 23 participating buildings totaling 445 kWp and leaves non-PV consumers excluded', () => {
+  assert.equal(DISTRIBUTED_ROOFTOP_PV_SITES.length, 23);
   const totalKwp = getTotalInstalledRooftopPvKwp(DEFAULT_SIMULATION_PARAMS);
-  assert.equal(totalKwp, 276);
+  assert.equal(totalKwp, 445);
 
-  // Selected participating buildings across residential, apartment, daycare, school, university, commercial, stadium, health
+  // Selected participating buildings across microgrid core, residential, apartments, daycare, schools, university, commercial, market, stadium
   for (const id of [
     'bldg_health_centre',
+    'bldg_community_centre',
     'bldg_school',
     'bldg_res_north',
     'bldg_marketplace',
     're_villa_corner_1',
+    're_villa_exec_2',
+    're_villa_garden_3',
+    're_villa_3storey_4',
+    'ord_west_n2',
     'apt_g6_adama_plaza',
+    'apt_g5_oasis_res',
+    'apt_g6_south_gateway',
     'apt_g4_south_parkview',
     'edu_daycare_kg',
     'edu_primary_secondary_school',
     'edu_university_halls_w',
     'edu_university_library',
+    'edu_university_admin',
+    'edu_university_labs_e',
     'com_bank_supermarket',
+    'com_west_gebeya_market',
     'civic_adama_stadium',
   ]) {
     assert.ok(getRooftopPvSiteByBuildingId(id), `Expected rooftop PV on ${id}`);
   }
+
+  // University solar fleet totals 124 kWp across 4 campus buildings
+  const uniKwp = DISTRIBUTED_ROOFTOP_PV_SITES.filter((s) => s.category === 'university').reduce(
+    (sum, s) => sum + s.defaultCapacityKwp,
+    0
+  );
+  assert.equal(uniKwp, 124);
 
   // Non-participating buildings remain ordinary consumers without PV
   for (const nonPvId of [
     'bldg_water_pump',
     'bldg_res_south',
     'bldg_res_east',
-    'bldg_community_centre',
+    'bldg_emergency_shelter',
     'apt_g6_bole_north',
-    'edu_university_labs_e',
+    'edu_university_faculty',
+    'edu_university_cafeteria',
     'health_adama_clinic_pharmacy',
     'ord_west_n1',
   ]) {
@@ -76,7 +94,7 @@ test('distributed rooftop PV responds to diurnal time, weather irradiance, and 1
   assert.equal(midnight.totalGenerationKw, 0);
   assert.ok(midnight.sites.every((s) => s.inverterStatus === 'Standby (Night)'));
 
-  assert.ok(middayClear.totalGenerationKw > 150, `Expected high midday rooftop output, got ${middayClear.totalGenerationKw}`);
+  assert.ok(middayClear.totalGenerationKw > 260, `Expected high midday rooftop output, got ${middayClear.totalGenerationKw}`);
   assert.ok(
     middayClear.totalGenerationKw > middayOvercast.totalGenerationKw * 1.5,
     'Clear-sky rooftop output should significantly exceed heavy-rain overcast output'
@@ -95,7 +113,7 @@ test('distributed rooftop PV responds to diurnal time, weather irradiance, and 1
     null
   );
   assert.ok(instant.step.distributedPv);
-  assert.ok(instant.step.distributedPv.totalGenerationKw > 100);
+  assert.ok(instant.step.distributedPv.totalGenerationKw > 180);
 });
 
 test('editable rooftop PV capacities and fleet disable flag scale output accurately', () => {
@@ -108,7 +126,7 @@ test('editable rooftop PV capacities and fleet disable flag scale output accurat
     ...DEFAULT_SIMULATION_PARAMS,
     rooftopPvCapacitiesKwp: customCaps,
   };
-  assert.equal(getTotalInstalledRooftopPvKwp(customParams), 276 - 48 + 80 - 6 + 12);
+  assert.equal(getTotalInstalledRooftopPvKwp(customParams), 445 - 54 + 80 - 6 + 12);
 
   const baseStep = computeDistributedRooftopPvStep({
     irradianceWm2: 850,

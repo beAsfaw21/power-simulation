@@ -376,50 +376,56 @@ export function getCorrugatedIronMaterial(tintHex: string, metalness = 0.48): TH
 }
 
 export function getSolarPanelMaterial(pvActive: boolean): THREE.MeshStandardMaterial {
-  const key = pvActive ? 'solar_cells_active_v2' : 'solar_cells_dark_v2';
+  const key = pvActive ? 'solar_cells_active_v5' : 'solar_cells_dark_v5';
   return cachedMaterial(key, () => {
-    const map = cachedTexture('solar_cells_albedo_v2', () => {
+    const map = cachedTexture('solar_cells_albedo_v5', () => {
       const [c, ctx] = makeCanvas(512, 256);
-      ctx.fillStyle = '#0D2144';
+      // Clean silver-grey cell grid lines
+      ctx.fillStyle = '#B8C7D9';
       ctx.fillRect(0, 0, 512, 256);
-      const cols = 12;
-      const rows = 6;
+      const cols = 10;
+      const rows = 5;
       const cw = 512 / cols;
       const ch = 256 / rows;
       for (let r = 0; r < rows; r++) {
         for (let col = 0; col < cols; col++) {
           const x = col * cw;
           const y = r * ch;
-          ctx.fillStyle = (r + col) % 2 === 0 ? '#143162' : '#102954';
-          ctx.fillRect(x + 2, y + 2, cw - 4, ch - 4);
-          ctx.fillStyle = 'rgba(203, 213, 225, 0.36)';
-          ctx.fillRect(x + cw * 0.33, y + 2, 1, ch - 4);
-          ctx.fillRect(x + cw * 0.66, y + 2, 1, ch - 4);
+          // Deep monocrystalline cobalt-navy silicon wafers that hold rich blue under midday sun
+          ctx.fillStyle = (r + col) % 2 === 0 ? '#0B368F' : '#082970';
+          ctx.fillRect(x + 1.6, y + 1.6, cw - 3.2, ch - 3.2);
+
+          // Monocrystalline diamond corner cutouts
+          ctx.fillStyle = '#CBD5E1';
+          ctx.fillRect(x + 1.5, y + 1.5, 3, 3);
+          ctx.fillRect(x + cw - 4.5, y + 1.5, 3, 3);
+          ctx.fillRect(x + 1.5, y + ch - 4.5, 3, 3);
+          ctx.fillRect(x + cw - 4.5, y + ch - 4.5, 3, 3);
+
+          // Crisp thin silver busbars
+          ctx.fillStyle = 'rgba(226, 232, 240, 0.62)';
+          ctx.fillRect(x + cw * 0.33, y + 2, 1.2, ch - 4);
+          ctx.fillRect(x + cw * 0.67, y + 2, 1.2, ch - 4);
         }
       }
-      ctx.strokeStyle = '#94A3B8';
-      ctx.lineWidth = 1.5;
-      for (let col = 0; col <= cols; col++) {
-        ctx.beginPath();
-        ctx.moveTo(col * cw, 0);
-        ctx.lineTo(col * cw, 256);
-        ctx.stroke();
-      }
-      for (let r = 0; r <= rows; r++) {
-        ctx.beginPath();
-        ctx.moveTo(0, r * ch);
-        ctx.lineTo(512, r * ch);
-        ctx.stroke();
-      }
+      // Subtle anodized perimeter edge
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(1.5, 1.5, 509, 253);
       return configureTexture(c, true, 1, 1);
     });
-    return new THREE.MeshStandardMaterial({
+    return new THREE.MeshPhysicalMaterial({
       map,
       color: pvActive ? '#FFFFFF' : '#94A3B8',
-      roughness: 0.16,
-      metalness: 0.58,
-      emissive: pvActive ? '#0B2447' : '#000000',
-      emissiveIntensity: pvActive ? 0.18 : 0,
+      roughness: 0.44,
+      metalness: 0.04,
+      specularIntensity: 0.16,
+      envMapIntensity: 0.2,
+      emissive: pvActive ? '#0E3B96' : '#051536',
+      emissiveIntensity: pvActive ? 0.14 : 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
   });
 }

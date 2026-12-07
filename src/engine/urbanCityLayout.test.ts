@@ -36,9 +36,20 @@ test('urban city layout passes zero-overlap, road clearance, HV ROW, and groundi
   assert.ok(URBAN_BUILDINGS.filter((b) => b.zone === 'zone_c_ordinary').length >= 12);
   assert.ok(URBAN_BUILDINGS.filter((b) => b.zone === 'zone_d_commercial').length >= 6);
 
-  // Verify Adama University, Schools, Daycare, Stadium, Parks, Terminal & Clinic
+  // Verify 6-building Adama University Campus, Schools, Daycare, Stadium, Parks, Terminal & Clinic
   assert.ok(URBAN_BUILDINGS.some((b) => b.id === 'civic_adama_stadium' && b.category === 'stadium'));
-  assert.ok(URBAN_BUILDINGS.some((b) => b.id === 'edu_university_library' && b.category === 'university_building'));
+  const uniBuildings = URBAN_BUILDINGS.filter((b) => b.category === 'university_building');
+  assert.equal(uniBuildings.length, 6);
+  for (const uid of [
+    'edu_university_halls_w',
+    'edu_university_faculty',
+    'edu_university_cafeteria',
+    'edu_university_library',
+    'edu_university_admin',
+    'edu_university_labs_e',
+  ]) {
+    assert.ok(uniBuildings.some((b) => b.id === uid), `Expected university building ${uid}`);
+  }
   assert.ok(URBAN_BUILDINGS.some((b) => b.id === 'edu_daycare_kg' && b.category === 'daycare'));
   assert.ok(URBAN_BUILDINGS.some((b) => b.id === 'health_adama_clinic_pharmacy' && b.category === 'clinic_health'));
   assert.ok(URBAN_BUILDINGS.some((b) => b.id === 'com_central_bus_terminal' && b.category === 'bus_terminal'));
