@@ -13,7 +13,7 @@ export interface SiteDimensions {
 export const SITE_DIMENSIONS: SiteDimensions = {
   activeWidthM: 400,
   activeDepthM: 340,
-  terrainSpanM: 760,
+  terrainSpanM: 960,
   hvCorridorCenterX: -112,
   hvRowHalfWidthM: 21,
   drainageChannelX: 106,
@@ -184,10 +184,10 @@ export const SITE_ROADS: RoadSegmentSpec[] = [
   },
   {
     id: 'road_north_apt_lane',
-    name: 'North Perimeter Apartment Access Street',
-    x: -10,
+    name: 'North Perimeter Apartment & Civic Street',
+    x: 16,
     z: -156,
-    width: 364,
+    width: 592,
     length: 6.5,
     surface: 'cobblestone',
     hasSidewalks: true,
@@ -195,11 +195,142 @@ export const SITE_ROADS: RoadSegmentSpec[] = [
   {
     id: 'road_south_estate_lane',
     name: 'South Perimeter Real-Estate Street',
-    x: -10,
+    x: 0,
     z: 149,
-    width: 364,
+    width: 546,
     length: 6.5,
     surface: 'cobblestone',
+    hasSidewalks: true,
+  },
+  // Outer Adama Urban Collector & Public Infrastructure Road Extensions
+  {
+    id: 'road_outer_west_ew',
+    name: 'West Market & Clinic Arterial Extension',
+    x: -236,
+    z: 0,
+    width: 80,
+    length: 10,
+    surface: 'asphalt',
+    hasSidewalks: true,
+  },
+  {
+    id: 'road_stadium_ew',
+    name: 'East Stadium & Park Boulevard',
+    x: 252,
+    z: 0,
+    width: 112,
+    length: 9,
+    surface: 'asphalt',
+    hasSidewalks: true,
+  },
+  {
+    id: 'road_outer_west',
+    name: 'Outer West Commercial & Church Collector',
+    x: -206,
+    z: 18,
+    width: 7.5,
+    length: 358,
+    surface: 'asphalt',
+    hasSidewalks: true,
+  },
+  {
+    id: 'road_outer_west_rim',
+    name: 'Far West Residential Perimeter Street',
+    x: -270,
+    z: -3.5,
+    width: 6.5,
+    length: 315,
+    surface: 'cobblestone',
+    hasSidewalks: false,
+  },
+  {
+    id: 'road_outer_east',
+    name: 'Outer East Stadium & University Boulevard',
+    x: 204,
+    z: -21,
+    width: 8,
+    length: 438,
+    surface: 'asphalt',
+    hasSidewalks: true,
+  },
+  {
+    id: 'road_outer_east_rim',
+    name: 'Far East Stadium & Park Perimeter Street',
+    x: 308,
+    z: -2,
+    width: 6.5,
+    length: 314,
+    surface: 'cobblestone',
+    hasSidewalks: false,
+  },
+  {
+    id: 'road_outer_south',
+    name: 'South Transit & Hotel Perimeter Boulevard',
+    x: 0,
+    z: 194,
+    width: 416,
+    length: 6.5,
+    surface: 'asphalt',
+    hasSidewalks: true,
+  },
+  {
+    id: 'road_north_school',
+    name: 'North School & Neighborhood Street',
+    x: 18,
+    z: -214,
+    width: 216,
+    length: 6.5,
+    surface: 'cobblestone',
+    hasSidewalks: true,
+  },
+  {
+    id: 'road_north_conn_w',
+    name: 'North School West Connector',
+    x: -86,
+    z: -185,
+    width: 6.5,
+    length: 64,
+    surface: 'cobblestone',
+    hasSidewalks: false,
+  },
+  {
+    id: 'road_north_conn_e',
+    name: 'North School East Connector',
+    x: 124,
+    z: -185,
+    width: 8,
+    length: 64,
+    surface: 'asphalt',
+    hasSidewalks: true,
+  },
+  {
+    id: 'road_university_north',
+    name: 'Adama University North Ring Road',
+    x: 222,
+    z: -244,
+    width: 186,
+    length: 6.5,
+    surface: 'asphalt',
+    hasSidewalks: true,
+  },
+  {
+    id: 'road_university_west',
+    name: 'Adama University West Campus Avenue',
+    x: 132,
+    z: -200,
+    width: 6.5,
+    length: 94,
+    surface: 'asphalt',
+    hasSidewalks: true,
+  },
+  {
+    id: 'road_university_east',
+    name: 'Adama University East Campus Avenue',
+    x: 312,
+    z: -200,
+    width: 6.5,
+    length: 94,
+    surface: 'asphalt',
     hasSidewalks: true,
   },
 ];
@@ -394,19 +525,45 @@ export function generateCatenaryPoints(
   return pts;
 }
 
+function distToPad(x: number, z: number, minX: number, maxX: number, minZ: number, maxZ: number): number {
+  const dx = x < minX ? minX - x : x > maxX ? x - maxX : 0;
+  const dz = z < minZ ? minZ - z : z > maxZ ? z - maxZ : 0;
+  return Math.hypot(dx, dz);
+}
+
 /**
- * Terrain elevation model: flat graded urban/substation basin inside |x| <= 198, |z| <= 168,
- * smoothly transitioning into undulating Ethiopian Rift-Valley foothills outside the active urban perimeter.
+ * Terrain elevation model: flat graded urban/substation basin inside core plus level terraces
+ * for surrounding Adama civic districts (Stadium, University, North Schools, West Market/Clinic,
+ * South Terminal/Hotel), smoothly rising into Ethiopian Rift-Valley foothills outside city bounds.
  */
 export function terrainHeightAt(x: number, z: number): number {
-  const dx = Math.max(0, Math.abs(x) - 198);
-  const dz = Math.max(0, Math.abs(z) - 168);
-  const dist = Math.hypot(dx, dz);
-  if (dist <= 0) {
+  const inCore = Math.abs(x) <= 198 && Math.abs(z) <= 168;
+  if (inCore) {
     // Gentle east-side drainage depression along channel X in (98..114)
     return x > 98 && x < 114 && Math.abs(z) <= 122 ? -0.15 : 0;
   }
-  const slope = Math.min(1, dist / 120);
+
+  const distCore = distToPad(x, z, -198, 198, -168, 168);
+  const distEastStadium = distToPad(x, z, 198, 314, -158, 154);
+  const distUniversity = distToPad(x, z, 122, 320, -252, -152);
+  const distNorthSchool = distToPad(x, z, -92, 126, -222, -166);
+  const distSouthTransit = distToPad(x, z, -210, 208, 164, 200);
+  const distWestCivic = distToPad(x, z, -278, -198, -164, 158);
+
+  const dist = Math.min(
+    distCore,
+    distEastStadium,
+    distUniversity,
+    distNorthSchool,
+    distSouthTransit,
+    distWestCivic
+  );
+
+  if (dist <= 0) {
+    return 0;
+  }
+
+  const slope = Math.min(1, dist / 88);
   const ridge =
     Math.sin(x * 0.022 + 0.7) * Math.cos(z * 0.02 - 0.3) * 8.4 +
     Math.sin((x + z) * 0.014) * 5.6 +

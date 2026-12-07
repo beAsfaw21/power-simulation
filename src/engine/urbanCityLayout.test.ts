@@ -32,9 +32,17 @@ test('urban city layout passes zero-overlap, road clearance, HV ROW, and groundi
   assert.ok(g5g6.some((b) => b.category === 'apartment_g5' && b.floors === 6));
 
   // Verify Zone B real-estate villas/duplexes/townhouses, Zone C ordinary homes, Zone D commercial/cultural
-  assert.ok(URBAN_BUILDINGS.filter((b) => b.zone === 'zone_b_realestate').length >= 8);
+  assert.ok(URBAN_BUILDINGS.filter((b) => b.zone === 'zone_b_realestate').length >= 9);
   assert.ok(URBAN_BUILDINGS.filter((b) => b.zone === 'zone_c_ordinary').length >= 12);
-  assert.ok(URBAN_BUILDINGS.filter((b) => b.zone === 'zone_d_commercial').length >= 4);
+  assert.ok(URBAN_BUILDINGS.filter((b) => b.zone === 'zone_d_commercial').length >= 6);
+
+  // Verify Adama University, Schools, Daycare, Stadium, Parks, Terminal & Clinic
+  assert.ok(URBAN_BUILDINGS.some((b) => b.id === 'civic_adama_stadium' && b.category === 'stadium'));
+  assert.ok(URBAN_BUILDINGS.some((b) => b.id === 'edu_university_library' && b.category === 'university_building'));
+  assert.ok(URBAN_BUILDINGS.some((b) => b.id === 'edu_daycare_kg' && b.category === 'daycare'));
+  assert.ok(URBAN_BUILDINGS.some((b) => b.id === 'health_adama_clinic_pharmacy' && b.category === 'clinic_health'));
+  assert.ok(URBAN_BUILDINGS.some((b) => b.id === 'com_central_bus_terminal' && b.category === 'bus_terminal'));
+  assert.ok(URBAN_BUILDINGS.some((b) => b.id === 'civic_orthodox_church' && b.category === 'orthodox_church'));
 });
 
 test('conventional city buildings and pole transformers never receive smart meters or AI EMS', () => {
@@ -59,10 +67,14 @@ test('PCC isolates microgrid while conventional city buildings lose power during
   const pccNormal = computeUrbanElementTelemetry(PCC_INTERTIE_SPEC.id, normalDay)!;
   const aptNormal = computeUrbanElementTelemetry('apt_g6_bole_north', normalDay)!;
   const villaNormal = computeUrbanElementTelemetry('re_villa_corner_1', normalDay)!;
+  const stadiumNormal = computeUrbanElementTelemetry('civic_adama_stadium', normalDay)!;
+  const uniNormal = computeUrbanElementTelemetry('edu_university_library', normalDay)!;
 
   assert.ok(pccNormal.badge.includes('CLOSED'));
   assert.equal(aptNormal.isEnergized, true);
   assert.equal(villaNormal.isEnergized, true);
+  assert.equal(stadiumNormal.isEnergized, true);
+  assert.equal(uniNormal.isEnergized, true);
 
   const scC = SCENARIOS.find((s) => s.id === 'C')!;
   const outageSim = runMicrogridSimulation({ ...DEFAULT_SIMULATION_PARAMS, ...scC.patchParams }, 'C');
@@ -71,9 +83,15 @@ test('PCC isolates microgrid while conventional city buildings lose power during
   const pccOutage = computeUrbanElementTelemetry(PCC_INTERTIE_SPEC.id, outageStep)!;
   const aptOutage = computeUrbanElementTelemetry('apt_g6_bole_north', outageStep)!;
   const txOutage = computeUrbanElementTelemetry('tx_conv_apt_north', outageStep)!;
+  const stadiumOutage = computeUrbanElementTelemetry('civic_adama_stadium', outageStep)!;
+  const uniOutage = computeUrbanElementTelemetry('edu_university_library', outageStep)!;
+  const clinicOutage = computeUrbanElementTelemetry('health_adama_clinic_pharmacy', outageStep)!;
 
   assert.ok(pccOutage.badge.includes('OPEN'));
   assert.equal(pccOutage.isEnergized, true);
   assert.equal(aptOutage.isEnergized, false);
   assert.equal(txOutage.isEnergized, false);
+  assert.equal(stadiumOutage.isEnergized, false);
+  assert.equal(uniOutage.isEnergized, false);
+  assert.equal(clinicOutage.isEnergized, false);
 });

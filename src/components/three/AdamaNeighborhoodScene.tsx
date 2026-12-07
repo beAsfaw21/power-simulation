@@ -68,11 +68,14 @@ class WebGLErrorBoundary extends Component<
 
 export type CameraModeId =
   | 'aerial'
+  | 'city_overview'
   | 'overview'
   | 'topdown'
   | 'street'
   | 'apartments'
   | 'real_estate'
+  | 'stadium'
+  | 'university'
   | 'pcc'
   | 'transmission'
   | 'substation'
@@ -87,11 +90,14 @@ const CAMERA_MODES: Record<
   { pos: [number, number, number]; target: [number, number, number]; label: string }
 > = {
   aerial: { pos: [-108, 60, 186], target: [-4, 8, -16], label: 'Wide Aerial' },
+  city_overview: { pos: [215, 165, 290], target: [20, 4, -20], label: 'City Map' },
   overview: { pos: [165, 134, 210], target: [-6, 2, -4], label: 'High Overview' },
   topdown: { pos: [-8, 365, 14], target: [-8, 0, -4], label: 'Top-Down Plan' },
   street: { pos: [-2.4, 2.0, 34], target: [-2.4, 3.2, -16], label: 'Street Walk' },
   apartments: { pos: [10, 44, -76], target: [10, 9, -138], label: 'Apartments' },
   real_estate: { pos: [54, 36, 82], target: [62, 4, 132], label: 'Real Estate' },
+  stadium: { pos: [172, 48, -12], target: [260, 6, -56], label: 'Stadium' },
+  university: { pos: [164, 46, -126], target: [240, 8, -202], label: 'University' },
   pcc: { pos: [-74, 15, 58], target: [-87.5, 4.5, 44], label: 'PCC Intertie' },
   transmission: { pos: [-62, 34, 48], target: [-112, 14, -36], label: 'TX Corridor' },
   substation: { pos: [-78, 22, 74], target: [-112, 4.5, 44], label: 'Substation' },
@@ -347,8 +353,8 @@ const SceneEnvironmentAndRig: React.FC<{
 
   // Visibility-coupled fog distance (fog 0.85 km -> tight depth; clear 24 km -> crisp Rift-Valley horizon haze)
   const visRatio = Math.max(0.04, Math.min(1, weather.visibilityKm / 20));
-  const fogNear = Math.round(95 + visRatio * 305);
-  const fogFar = Math.round(250 + visRatio * 650);
+  const fogNear = Math.round(105 + visRatio * 340);
+  const fogFar = Math.round(310 + visRatio * 740);
 
   const hemiSky =
     solar.daylightFactor > 0.35
@@ -402,7 +408,7 @@ const SceneEnvironmentAndRig: React.FC<{
         dampingFactor={0.07}
         maxPolarAngle={cameraMode === 'street' ? Math.PI / 1.75 : Math.PI / 2.06}
         minDistance={cameraMode === 'street' || cameraMode === 'ai_control' || cameraMode === 'pole_tx' ? 0.5 : 8}
-        maxDistance={460}
+        maxDistance={560}
         target={[-4, 8, -16]}
         onStart={() => {
           transitioningRef.current = false;
@@ -622,6 +628,10 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
       onSelectAsset('apt_g6_adama_plaza');
     } else if (id === 'real_estate') {
       onSelectAsset('re_duplex_row_1');
+    } else if (id === 'stadium') {
+      onSelectAsset('civic_adama_stadium');
+    } else if (id === 'university') {
+      onSelectAsset('edu_university_library');
     }
   };
 
@@ -654,7 +664,7 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
           frameloop={isSoftwareGl ? 'demand' : 'always'}
           dpr={isSoftwareGl ? 1 : [1, 2]}
           shadows={!isSoftwareGl}
-          camera={{ position: CAMERA_MODES.aerial.pos, fov: 45, near: 0.5, far: 1400 }}
+          camera={{ position: CAMERA_MODES.aerial.pos, fov: 45, near: 0.5, far: 1650 }}
           gl={{
             antialias: !isSoftwareGl,
             powerPreference: 'high-performance',

@@ -30,6 +30,19 @@ import {
   ConventionalMeterBox,
   FramedWindow,
 } from './EthiopianBuildings';
+import {
+  AdamaStadiumModel,
+  BusTerminalModel,
+  ClinicPharmacyModel,
+  DaycareKindergartenModel,
+  GebeyaMarketModel,
+  GrandHotelModel,
+  NeighborhoodParkModel,
+  OrthodoxChurchModel,
+  PrimarySecondarySchoolModel,
+  SchoolPitchModel,
+  UniversityCampusBuildingModel,
+} from './PublicCivicDistricts';
 
 // Multi-part composite parked vehicle (wheels, body chassis, glazed cabin, headlights)
 export const CompositeParkedCar: React.FC<{
@@ -1031,7 +1044,10 @@ export const EthiopianUrbanDistricts: React.FC<{
               </mesh>
             )}
 
-            {(b.category === 'apartment_g5' || b.category === 'apartment_g6') && (
+            {(b.category === 'apartment_g3' ||
+              b.category === 'apartment_g4' ||
+              b.category === 'apartment_g5' ||
+              b.category === 'apartment_g6') && (
               <ApartmentBuildingModel spec={b} windowEmissive={windowEmissive} windowIntensity={windowIntensity} />
             )}
             {(b.category === 'villa_3storey' ||
@@ -1053,6 +1069,87 @@ export const EthiopianUrbanDistricts: React.FC<{
             )}
             {b.category === 'petrol_station' && (
               <PetrolStationModel
+                spec={b}
+                windowEmissive={windowEmissive}
+                windowIntensity={windowIntensity}
+                cityPowered={cityPowered}
+              />
+            )}
+            {b.category === 'stadium' && (
+              <AdamaStadiumModel
+                spec={b}
+                windowEmissive={windowEmissive}
+                windowIntensity={windowIntensity}
+                cityPowered={cityPowered}
+              />
+            )}
+            {b.category === 'park_recreation' && (
+              <NeighborhoodParkModel
+                spec={b}
+                windowEmissive={windowEmissive}
+                windowIntensity={windowIntensity}
+                cityPowered={cityPowered}
+              />
+            )}
+            {b.category === 'university_building' && (
+              <UniversityCampusBuildingModel
+                spec={b}
+                windowEmissive={windowEmissive}
+                windowIntensity={windowIntensity}
+                cityPowered={cityPowered}
+              />
+            )}
+            {b.category === 'school_campus' && (
+              <PrimarySecondarySchoolModel
+                spec={b}
+                windowEmissive={windowEmissive}
+                windowIntensity={windowIntensity}
+                cityPowered={cityPowered}
+              />
+            )}
+            {b.category === 'school_pitch' && <SchoolPitchModel spec={b} />}
+            {b.category === 'daycare' && (
+              <DaycareKindergartenModel
+                spec={b}
+                windowEmissive={windowEmissive}
+                windowIntensity={windowIntensity}
+                cityPowered={cityPowered}
+              />
+            )}
+            {b.category === 'bus_terminal' && (
+              <BusTerminalModel
+                spec={b}
+                windowEmissive={windowEmissive}
+                windowIntensity={windowIntensity}
+                cityPowered={cityPowered}
+              />
+            )}
+            {b.category === 'hotel_restaurant' && (
+              <GrandHotelModel
+                spec={b}
+                windowEmissive={windowEmissive}
+                windowIntensity={windowIntensity}
+                cityPowered={cityPowered}
+              />
+            )}
+            {b.category === 'clinic_health' && (
+              <ClinicPharmacyModel
+                spec={b}
+                windowEmissive={windowEmissive}
+                windowIntensity={windowIntensity}
+                cityPowered={cityPowered}
+              />
+            )}
+            {b.category === 'market_hall' && (
+              <GebeyaMarketModel
+                spec={b}
+                windowEmissive={windowEmissive}
+                windowIntensity={windowIntensity}
+                cityPowered={cityPowered}
+              />
+            )}
+            {b.category === 'orthodox_church' && (
+              <OrthodoxChurchModel
                 spec={b}
                 windowEmissive={windowEmissive}
                 windowIntensity={windowIntensity}

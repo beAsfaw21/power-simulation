@@ -195,7 +195,7 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
                         {tx.name}
                       </option>
                     ))}
-                    {URBAN_BUILDINGS.slice(0, 14).map((b) => (
+                    {URBAN_BUILDINGS.map((b) => (
                       <option key={b.id} value={b.id}>
                         {b.name}
                       </option>

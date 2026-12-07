@@ -14,11 +14,16 @@ export type UrbanZoneId =
   | 'zone_a_apartments'
   | 'zone_b_realestate'
   | 'zone_c_ordinary'
-  | 'zone_d_commercial';
+  | 'zone_d_commercial'
+  | 'zone_e_education'
+  | 'zone_f_sports_parks'
+  | 'zone_g_transit_health';
 
 export type UrbanBuildingCategory =
   | 'apartment_g6'
   | 'apartment_g5'
+  | 'apartment_g4'
+  | 'apartment_g3'
   | 'villa_3storey'
   | 'villa_2storey'
   | 'duplex_townhouse'
@@ -30,7 +35,18 @@ export type UrbanBuildingCategory =
   | 'shops_cafe'
   | 'commercial_plaza'
   | 'cultural_worship'
-  | 'petrol_station';
+  | 'petrol_station'
+  | 'stadium'
+  | 'park_recreation'
+  | 'university_building'
+  | 'school_campus'
+  | 'school_pitch'
+  | 'daycare'
+  | 'clinic_health'
+  | 'hotel_restaurant'
+  | 'bus_terminal'
+  | 'market_hall'
+  | 'orthodox_church';
 
 export type UrbanRoofType =
   | 'parapet_slab'
@@ -961,6 +977,472 @@ export const URBAN_BUILDINGS: UrbanBuildingSpec[] = [
     description:
       'Roadside fuel and service station along South Boulevard featuring illuminated cantilevered pump canopy, fuel dispenser islands, convenience kiosk, price totem, and conventional utility supply.',
   },
+
+  // =========================================================================
+  // ZONE E: ADAMA UNIVERSITY CAMPUS, SCHOOLS & DAYCARE (Conventional Grid)
+  // =========================================================================
+  {
+    id: 'edu_university_library',
+    name: 'Adama University Central Library & Admin Tower (G+4)',
+    zone: 'zone_e_education',
+    category: 'university_building',
+    position: [240, 0, -202],
+    footprint: [38, 17.5, 28],
+    rotationY: 0,
+    floors: 5,
+    wallColor: '#EFECE6',
+    accentColor: '#1E3A8A',
+    roofColor: '#334155',
+    roofType: 'parapet_slab',
+    hasGroundRetail: false,
+    shopSignText: 'ADAMA UNIVERSITY · LIBRARY',
+    hasCompoundWall: true,
+    hasParkingApron: true,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-UNI',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Flagship five-storey university library and administration complex with shaded stone portico, vertical curtain glazing, student quad plaza, and conventional grid power.',
+  },
+  {
+    id: 'edu_university_halls_w',
+    name: 'Adama University Engineering Lecture Halls (G+2)',
+    zone: 'zone_e_education',
+    category: 'university_building',
+    position: [168, 0, -200],
+    footprint: [38, 11.5, 28],
+    rotationY: 0,
+    floors: 3,
+    wallColor: '#EAE4D8',
+    accentColor: '#0F766E',
+    roofColor: '#475569',
+    roofType: 'modern_pitched',
+    hasGroundRetail: false,
+    shopSignText: 'ENGINEERING LECTURE HALLS',
+    hasCompoundWall: true,
+    hasParkingApron: true,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-UNI',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Three-storey university engineering lecture halls with tiered amphitheater wing, shaded colonnade, campus courtyard, and conventional utility meter.',
+  },
+  {
+    id: 'edu_university_labs_e',
+    name: 'Adama University Science Labs & Student Commons (G+3)',
+    zone: 'zone_e_education',
+    category: 'university_building',
+    position: [286, 0, -200],
+    footprint: [34, 14.0, 28],
+    rotationY: 0,
+    floors: 4,
+    wallColor: '#E5E0D5',
+    accentColor: '#9A3412',
+    roofColor: '#334155',
+    roofType: 'parapet_slab',
+    hasGroundRetail: false,
+    shopSignText: 'SCIENCE LABS & STUDENT COMMONS',
+    hasCompoundWall: true,
+    hasParkingApron: true,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-UNI',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Four-storey university research laboratories, rooftop HVAC chillers, student cafeteria terrace, basketball half-court, and conventional distribution connection.',
+  },
+  {
+    id: 'edu_primary_secondary_school',
+    name: 'Adama Model Primary & Secondary School (G+1)',
+    zone: 'zone_e_education',
+    category: 'school_campus',
+    position: [38, 0, -186],
+    footprint: [54, 7.6, 28],
+    rotationY: 0,
+    floors: 2,
+    wallColor: '#F3EAD8',
+    accentColor: '#1D4ED8',
+    roofColor: '#9A3412',
+    roofType: 'gable_corrugated',
+    hasGroundRetail: false,
+    shopSignText: 'ADAMA MODEL SECONDARY SCHOOL',
+    hasCompoundWall: true,
+    hasParkingApron: false,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-SCH',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Two-storey L-wing public school compound featuring classroom veranda corridors, central assembly courtyard with Ethiopian flagpole, and conventional power supply.',
+  },
+  {
+    id: 'edu_school_sports_field',
+    name: 'Adama School Football Field & Athletics Track',
+    zone: 'zone_e_education',
+    category: 'school_pitch',
+    position: [-28, 0, -186],
+    footprint: [54, 3.2, 28],
+    rotationY: 0,
+    floors: 1,
+    wallColor: '#3F6E38',
+    accentColor: '#D97706',
+    roofColor: '#334155',
+    roofType: 'parapet_slab',
+    hasGroundRetail: false,
+    hasCompoundWall: true,
+    hasParkingApron: false,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-SCH',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Walled neighborhood school sports pitch with marked grass field, goalposts, athletics lane, and spectator bench.',
+  },
+  {
+    id: 'edu_daycare_kg',
+    name: 'Bright-Start Daycare & Kindergarten',
+    zone: 'zone_e_education',
+    category: 'daycare',
+    position: [36, 0, 171],
+    footprint: [30, 5.2, 22],
+    rotationY: Math.PI,
+    floors: 1,
+    wallColor: '#FEF3C7',
+    accentColor: '#E11D48',
+    roofColor: '#0284C7',
+    roofType: 'modern_pitched',
+    hasGroundRetail: false,
+    shopSignText: 'BRIGHT-START KINDERGARTEN',
+    hasCompoundWall: true,
+    hasParkingApron: true,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-STH',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Colorful single-storey early-childhood kindergarten with playful multi-tone facades, fenced outdoor playground (slides, swings, sandbox), and conventional utility supply.',
+  },
+
+  // =========================================================================
+  // ZONE F: ADAMA STADIUM & RIFT-VALLEY PUBLIC PARKS (Conventional Grid)
+  // =========================================================================
+  {
+    id: 'civic_adama_stadium',
+    name: 'Adama Municipal Football Stadium',
+    zone: 'zone_f_sports_parks',
+    category: 'stadium',
+    position: [260, 0, -56],
+    footprint: [86, 17.0, 68],
+    rotationY: 0,
+    floors: 3,
+    wallColor: '#E2E8F0',
+    accentColor: '#047857',
+    roofColor: '#1E293B',
+    roofType: 'parapet_slab',
+    hasGroundRetail: false,
+    shopSignText: 'ADAMA MUNICIPAL STADIUM',
+    hasCompoundWall: false,
+    hasParkingApron: true,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-STADIUM',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Adama Stadium-inspired municipal football arena featuring full grass pitch with touchlines and goalposts, tiered concrete spectator stands, cantilevered VIP west roof canopy, 4 floodlight towers, and conventional utility supply.',
+  },
+  {
+    id: 'civic_neighborhood_park',
+    name: 'Adama Rift-Valley Public Park & Futsal Court',
+    zone: 'zone_f_sports_parks',
+    category: 'park_recreation',
+    position: [258, 0, 44],
+    footprint: [78, 5.5, 56],
+    rotationY: 0,
+    floors: 1,
+    wallColor: '#4D7C40',
+    accentColor: '#B45309',
+    roofColor: '#0F766E',
+    roofType: 'modern_pitched',
+    hasGroundRetail: false,
+    hasCompoundWall: true,
+    hasParkingApron: false,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-STADIUM',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Landscaped urban public park with paved radial walkways, central fountain plaza, children playground, mini neighborhood futsal pitch, café pavilion, and acacia shade groves.',
+  },
+
+  // =========================================================================
+  // ZONE G: TRANSIT TERMINAL, CLINIC, MARKET, HOTEL & ORTHODOX CHURCH
+  // =========================================================================
+  {
+    id: 'com_central_bus_terminal',
+    name: 'Adama Central Bus & Taxi Terminal (Menahariya)',
+    zone: 'zone_g_transit_health',
+    category: 'bus_terminal',
+    position: [-44, 0, 171],
+    footprint: [46, 6.5, 24],
+    rotationY: Math.PI,
+    floors: 1,
+    wallColor: '#E5E7EB',
+    accentColor: '#0369A1',
+    roofColor: '#1E3A8A',
+    roofType: 'modern_pitched',
+    hasGroundRetail: true,
+    shopSignText: 'ADAMA MENAHARIYA · TRANSIT',
+    hasCompoundWall: false,
+    hasParkingApron: true,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-STH',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Regional bus and minibus taxi terminal with cantilevered boarding canopy, ticket office building, multiple bus bays with parked city coaches and blue minibuses, and conventional grid service.',
+  },
+  {
+    id: 'com_adama_grand_hotel',
+    name: 'Adama Rift Grand Hotel & Rooftop Cafe (G+4)',
+    zone: 'zone_g_transit_health',
+    category: 'hotel_restaurant',
+    position: [-162, 0, 171],
+    footprint: [28, 17.0, 22],
+    rotationY: Math.PI,
+    floors: 5,
+    wallColor: '#F3EBDD',
+    accentColor: '#B45309',
+    roofColor: '#334155',
+    roofType: 'parapet_slab',
+    hasGroundRetail: true,
+    shopSignText: 'RIFT GRAND HOTEL · BUNA TERRACE',
+    hasCompoundWall: true,
+    hasParkingApron: true,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-STH',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Five-storey urban hotel and restaurant featuring shaded street-level terrace seating, glass lobby porte-cochere, guest balconies, rooftop lounge pergola, and conventional utility supply.',
+  },
+  {
+    id: 'health_adama_clinic_pharmacy',
+    name: 'Adama General Clinic & Community Pharmacy (G+1)',
+    zone: 'zone_g_transit_health',
+    category: 'clinic_health',
+    position: [-242, 0, -112],
+    footprint: [34, 7.6, 26],
+    rotationY: Math.PI / 2,
+    floors: 2,
+    wallColor: '#F8FAFC',
+    accentColor: '#0D9488',
+    roofColor: '#475569',
+    roofType: 'parapet_slab',
+    hasGroundRetail: true,
+    shopSignText: 'ADAMA GENERAL CLINIC · PHARMACY',
+    hasCompoundWall: true,
+    hasParkingApron: true,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-W2',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Two-storey neighborhood clinic and attached pharmacy outside the microgrid boundary, with emergency ambulance bay, red medical cross emblem, and conventional grid connection (no microgrid backup).',
+  },
+  {
+    id: 'com_west_gebeya_market',
+    name: 'Adama Gebeya Covered Market & Shopping Center',
+    zone: 'zone_d_commercial',
+    category: 'market_hall',
+    position: [-242, 0, -34],
+    footprint: [34, 7.0, 32],
+    rotationY: Math.PI / 2,
+    floors: 1,
+    wallColor: '#EFE3D0',
+    accentColor: '#C2410C',
+    roofColor: '#7C2D12',
+    roofType: 'gable_corrugated',
+    hasGroundRetail: true,
+    shopSignText: 'ADAMA GEBEYA · CENTRAL MARKET',
+    hasCompoundWall: false,
+    hasParkingApron: true,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-W2',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Bustling Ethiopian covered market hall and surrounding merchant stalls with corrugated clerestory roof, colorful vendor awnings, produce crates, and conventional EEU power.',
+  },
+  {
+    id: 'civic_orthodox_church',
+    name: 'St. Gabriel Ethiopian Orthodox Church Compound',
+    zone: 'zone_d_commercial',
+    category: 'orthodox_church',
+    position: [-242, 0, 48],
+    footprint: [30, 16.0, 28],
+    rotationY: Math.PI / 2,
+    floors: 2,
+    wallColor: '#F6F2E9',
+    accentColor: '#B45309',
+    roofColor: '#0F766E',
+    roofType: 'octagonal_dome',
+    hasGroundRetail: false,
+    hasCompoundWall: true,
+    hasParkingApron: false,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-W2',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Traditional octagonal-plan Ethiopian Orthodox church sanctuary with stepped stone plinth, arched windows, gilded cross finial, bell tower, and walled landscaped churchyard.',
+  },
+
+  // =========================================================================
+  // OUTER DISTRICT HERO APARTMENTS (G+3 & G+4) & VILLAS
+  // =========================================================================
+  {
+    id: 'apt_g4_stadium_north',
+    name: 'G+4 Stadium View Residence Apartment A8',
+    zone: 'zone_a_apartments',
+    category: 'apartment_g4',
+    position: [256, 0, -124],
+    footprint: [32, 16.5, 22],
+    rotationY: 0,
+    floors: 5,
+    wallColor: '#E5DDD0',
+    accentColor: '#0F766E',
+    roofColor: '#94A3B8',
+    roofType: 'parapet_slab',
+    hasGroundRetail: true,
+    shopSignText: 'STADIUM CAFE · SPORTS MART',
+    hasCompoundWall: true,
+    hasParkingApron: true,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-STADIUM',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'G+4 modern apartment complex north of Adama Stadium with ground-floor sports cafe and conventional EEU supply.',
+  },
+  {
+    id: 'apt_g3_north_schoolview',
+    name: 'G+3 Schoolview Condominium A9',
+    zone: 'zone_a_apartments',
+    category: 'apartment_g3',
+    position: [92, 0, -186],
+    footprint: [26, 13.5, 22],
+    rotationY: 0,
+    floors: 4,
+    wallColor: '#DCE2E6',
+    accentColor: '#9A3412',
+    roofColor: '#64748B',
+    roofType: 'parapet_slab',
+    hasGroundRetail: false,
+    hasCompoundWall: true,
+    hasParkingApron: true,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-SCH',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Four-storey residential condominium east of Adama Model School with stacked balconies and conventional utility meter.',
+  },
+  {
+    id: 'apt_g4_south_parkview',
+    name: 'G+4 South Boulevard Apartment A10',
+    zone: 'zone_a_apartments',
+    category: 'apartment_g4',
+    position: [106, 0, 171],
+    footprint: [30, 16.5, 22],
+    rotationY: Math.PI,
+    floors: 5,
+    wallColor: '#EAE0D2',
+    accentColor: '#1D4ED8',
+    roofColor: '#CBD5E1',
+    roofType: 'parapet_slab',
+    hasGroundRetail: true,
+    shopSignText: 'MENAHARIYA PHARMACY · BAKERY',
+    hasCompoundWall: true,
+    hasParkingApron: true,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-STH',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'G+4 mixed-use residential apartment building on the South Transit Boulevard served by conventional power.',
+  },
+  {
+    id: 'apt_g3_east_gateway',
+    name: 'G+3 East Gateway Residence A11',
+    zone: 'zone_a_apartments',
+    category: 'apartment_g3',
+    position: [164, 0, 171],
+    footprint: [28, 13.5, 22],
+    rotationY: Math.PI,
+    floors: 4,
+    wallColor: '#E3DCD2',
+    accentColor: '#4A6B61',
+    roofColor: '#94A3B8',
+    roofType: 'parapet_slab',
+    hasGroundRetail: false,
+    hasCompoundWall: true,
+    hasParkingApron: true,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-STH',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Four-storey urban apartment building in the southeast district powered by the conventional EEU grid.',
+  },
+  {
+    id: 'apt_g3_west_heights',
+    name: 'G+3 West Heights Condominium A12',
+    zone: 'zone_a_apartments',
+    category: 'apartment_g3',
+    position: [-242, 0, 114],
+    footprint: [28, 13.5, 22],
+    rotationY: Math.PI / 2,
+    floors: 4,
+    wallColor: '#E6DDD0',
+    accentColor: '#7C2D12',
+    roofColor: '#64748B',
+    roofType: 'parapet_slab',
+    hasGroundRetail: true,
+    shopSignText: 'WEST KIOSK · TAILOR',
+    hasCompoundWall: true,
+    hasParkingApron: true,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-W2',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'G+3 apartment building on the outer west residential corridor with conventional utility metering.',
+  },
+  {
+    id: 're_villa_stadium_view',
+    name: 'East Parkview 3-Storey Real-Estate Villa B9',
+    zone: 'zone_b_realestate',
+    category: 'villa_3storey',
+    position: [246, 0, 112],
+    footprint: [24, 10.5, 20],
+    rotationY: Math.PI,
+    floors: 3,
+    wallColor: '#F3EFE8',
+    accentColor: '#0F766E',
+    roofColor: '#334155',
+    roofType: 'modern_pitched',
+    hasGroundRetail: false,
+    hasCompoundWall: true,
+    hasParkingApron: true,
+    gridType: 'conventional',
+    feederId: 'LV-CITY-STADIUM',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Gated 3-storey contemporary villa overlooking the Rift-Valley Public Park on conventional utility service.',
+  },
 ];
 
 // =========================================================================
@@ -1037,6 +1519,76 @@ export const CONVENTIONAL_TRANSFORMERS: ConventionalTransformerSpec[] = [
     description:
       'Conventional 11/0.4 kV utility pole transformer serving the eastern real-estate enclave, kebele homes, and commercial plaza.',
   },
+  {
+    id: 'tx_conv_stadium_park',
+    name: 'Conventional Pole Tx C6 · Adama Stadium & Public Park (315 kVA)',
+    position: [211.5, 0, -14],
+    rotationY: -Math.PI / 2,
+    ratedKva: 315,
+    feederId: 'MV-CITY',
+    servedZoneLabel: 'Zone F Adama Stadium, Public Park & East Condos',
+    gridType: 'conventional',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Conventional 11/0.4 kV utility pole transformer serving Adama Municipal Stadium floodlights, public park, and adjacent east apartments.',
+  },
+  {
+    id: 'tx_conv_university',
+    name: 'Conventional Pole Tx C7 · Adama University Campus (315 kVA)',
+    position: [211.5, 0, -162],
+    rotationY: -Math.PI / 2,
+    ratedKva: 315,
+    feederId: 'MV-CITY',
+    servedZoneLabel: 'Zone E Adama University Library, Lecture Halls & Labs',
+    gridType: 'conventional',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Conventional 11/0.4 kV utility distribution transformer serving the Adama University campus buildings outside the community microgrid.',
+  },
+  {
+    id: 'tx_conv_school_north',
+    name: 'Conventional Pole Tx C8 · North Schools & Homes (160 kVA)',
+    position: [74, 0, -162],
+    rotationY: 0,
+    ratedKva: 160,
+    feederId: 'MV-CITY',
+    servedZoneLabel: 'Zone E Model School, Pitch & North Condos',
+    gridType: 'conventional',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Conventional 11/0.4 kV pole-mounted transformer feeding the northern primary/secondary school campus and G+3 condos.',
+  },
+  {
+    id: 'tx_conv_west_clinic_market',
+    name: 'Conventional Pole Tx C9 · West Clinic, Gebeya & Church (200 kVA)',
+    position: [-212.5, 0, -14],
+    rotationY: Math.PI / 2,
+    ratedKva: 200,
+    feederId: 'MV-CITY',
+    servedZoneLabel: 'Zone G Clinic/Pharmacy, West Gebeya Market & St. Gabriel Church',
+    gridType: 'conventional',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Conventional 11/0.4 kV utility pole transformer feeding the outer west health clinic, covered market, Orthodox church, and outer west condos.',
+  },
+  {
+    id: 'tx_conv_south_terminal',
+    name: 'Conventional Pole Tx C10 · Bus Terminal, Hotel & Daycare (250 kVA)',
+    position: [10, 0, 155.5],
+    rotationY: Math.PI,
+    ratedKva: 250,
+    feederId: 'MV-CITY',
+    servedZoneLabel: 'Zone G Menahariya Bus Terminal, Grand Hotel & Kindergarten',
+    gridType: 'conventional',
+    hasSmartMeter: false,
+    hasAiEms: false,
+    description:
+      'Conventional 11/0.4 kV pole-mounted utility transformer serving the south transit hub, Rift Grand Hotel, daycare, and outer south condos.',
+  },
 ];
 
 export const CONVENTIONAL_POLES: ConventionalPoleSpec[] = [
@@ -1089,6 +1641,42 @@ export const CONVENTIONAL_POLES: ConventionalPoleSpec[] = [
   { id: 'conv_lv_e4', label: 'CONV-LV-E4', kind: 'lv_conv_pole', position: [133, 0, 48], rotationY: 0, feederId: 'LV-CITY-B2', voltageKv: 0.4 },
   { id: 'conv_lv_e5', label: 'CONV-LV-E5', kind: 'lv_conv_pole', position: [162, 0, 48], rotationY: Math.PI / 2, feederId: 'LV-CITY-B2', voltageKv: 0.4 },
   { id: 'conv_lv_e6', label: 'CONV-LV-E6', kind: 'lv_conv_pole', position: [133, 0, 114], rotationY: 0, feederId: 'LV-CITY-B2', voltageKv: 0.4 },
+
+  // Outer Civic, University, Stadium, West Market/Clinic & South Transit MV/LV Poles
+  { id: 'conv_mv_oe0', label: 'CONV-MV-OE0', kind: 'mv_conv_pole', position: [188, 0, -14], rotationY: Math.PI / 2, feederId: 'MV-CITY', voltageKv: 11 },
+  { id: 'conv_mv_oe1', label: 'CONV-MV-OE1', kind: 'mv_conv_pole', position: [211.5, 0, -14], rotationY: 0, feederId: 'MV-CITY', voltageKv: 11 },
+  { id: 'conv_mv_oe2', label: 'CONV-MV-OE2', kind: 'mv_conv_pole', position: [211.5, 0, -88], rotationY: 0, feederId: 'MV-CITY', voltageKv: 11 },
+  { id: 'conv_mv_oe3', label: 'CONV-MV-OE3', kind: 'mv_conv_pole', position: [211.5, 0, -162], rotationY: 0, feederId: 'MV-CITY', voltageKv: 11 },
+  { id: 'conv_mv_sch1', label: 'CONV-MV-SCH1', kind: 'mv_conv_pole', position: [74, 0, -162], rotationY: Math.PI / 2, feederId: 'MV-CITY', voltageKv: 11 },
+
+  { id: 'conv_mv_ow0', label: 'CONV-MV-OW0', kind: 'mv_conv_pole', position: [-186, 0, -8], rotationY: Math.PI / 2, feederId: 'MV-CITY', voltageKv: 11 },
+  { id: 'conv_mv_ow1', label: 'CONV-MV-OW1', kind: 'mv_conv_pole', position: [-212.5, 0, -14], rotationY: 0, feederId: 'MV-CITY', voltageKv: 11 },
+  { id: 'conv_mv_sth1', label: 'CONV-MV-STH1', kind: 'mv_conv_pole', position: [10, 0, 138], rotationY: 0, feederId: 'MV-CITY', voltageKv: 11 },
+  { id: 'conv_mv_sth2', label: 'CONV-MV-STH2', kind: 'mv_conv_pole', position: [10, 0, 155.5], rotationY: 0, feederId: 'MV-CITY', voltageKv: 11 },
+
+  { id: 'conv_lv_st1', label: 'CONV-LV-ST1', kind: 'lv_conv_pole', position: [211.5, 0, -56], rotationY: 0, feederId: 'LV-CITY-STADIUM', voltageKv: 0.4 },
+  { id: 'conv_lv_st2', label: 'CONV-LV-ST2', kind: 'lv_conv_pole', position: [211.5, 0, -124], rotationY: 0, feederId: 'LV-CITY-STADIUM', voltageKv: 0.4 },
+  { id: 'conv_lv_pk1', label: 'CONV-LV-PK1', kind: 'lv_conv_pole', position: [211.5, 0, 44], rotationY: 0, feederId: 'LV-CITY-STADIUM', voltageKv: 0.4 },
+  { id: 'conv_lv_ev1', label: 'CONV-LV-EV1', kind: 'lv_conv_pole', position: [211.5, 0, 112], rotationY: 0, feederId: 'LV-CITY-STADIUM', voltageKv: 0.4 },
+
+  { id: 'conv_lv_uni1', label: 'CONV-LV-UNI1', kind: 'lv_conv_pole', position: [168, 0, -162], rotationY: Math.PI / 2, feederId: 'LV-CITY-UNI', voltageKv: 0.4 },
+  { id: 'conv_lv_uni2', label: 'CONV-LV-UNI2', kind: 'lv_conv_pole', position: [240, 0, -162], rotationY: Math.PI / 2, feederId: 'LV-CITY-UNI', voltageKv: 0.4 },
+  { id: 'conv_lv_uni3', label: 'CONV-LV-UNI3', kind: 'lv_conv_pole', position: [286, 0, -162], rotationY: Math.PI / 2, feederId: 'LV-CITY-UNI', voltageKv: 0.4 },
+
+  { id: 'conv_lv_sch1', label: 'CONV-LV-SCH1', kind: 'lv_conv_pole', position: [38, 0, -162], rotationY: Math.PI / 2, feederId: 'LV-CITY-SCH', voltageKv: 0.4 },
+  { id: 'conv_lv_sch2', label: 'CONV-LV-SCH2', kind: 'lv_conv_pole', position: [-28, 0, -162], rotationY: Math.PI / 2, feederId: 'LV-CITY-SCH', voltageKv: 0.4 },
+  { id: 'conv_lv_sch3', label: 'CONV-LV-SCH3', kind: 'lv_conv_pole', position: [92, 0, -162], rotationY: Math.PI / 2, feederId: 'LV-CITY-SCH', voltageKv: 0.4 },
+
+  { id: 'conv_lv_w2a', label: 'CONV-LV-W2A', kind: 'lv_conv_pole', position: [-212.5, 0, -112], rotationY: 0, feederId: 'LV-CITY-W2', voltageKv: 0.4 },
+  { id: 'conv_lv_w2b', label: 'CONV-LV-W2B', kind: 'lv_conv_pole', position: [-212.5, 0, -34], rotationY: 0, feederId: 'LV-CITY-W2', voltageKv: 0.4 },
+  { id: 'conv_lv_w2c', label: 'CONV-LV-W2C', kind: 'lv_conv_pole', position: [-212.5, 0, 48], rotationY: 0, feederId: 'LV-CITY-W2', voltageKv: 0.4 },
+  { id: 'conv_lv_w2d', label: 'CONV-LV-W2D', kind: 'lv_conv_pole', position: [-212.5, 0, 114], rotationY: 0, feederId: 'LV-CITY-W2', voltageKv: 0.4 },
+
+  { id: 'conv_lv_sth1', label: 'CONV-LV-STH1', kind: 'lv_conv_pole', position: [-44, 0, 155.5], rotationY: Math.PI / 2, feederId: 'LV-CITY-STH', voltageKv: 0.4 },
+  { id: 'conv_lv_sth2', label: 'CONV-LV-STH2', kind: 'lv_conv_pole', position: [-162, 0, 155.5], rotationY: Math.PI / 2, feederId: 'LV-CITY-STH', voltageKv: 0.4 },
+  { id: 'conv_lv_sth3', label: 'CONV-LV-STH3', kind: 'lv_conv_pole', position: [36, 0, 155.5], rotationY: Math.PI / 2, feederId: 'LV-CITY-STH', voltageKv: 0.4 },
+  { id: 'conv_lv_sth4', label: 'CONV-LV-STH4', kind: 'lv_conv_pole', position: [106, 0, 155.5], rotationY: Math.PI / 2, feederId: 'LV-CITY-STH', voltageKv: 0.4 },
+  { id: 'conv_lv_sth5', label: 'CONV-LV-STH5', kind: 'lv_conv_pole', position: [164, 0, 155.5], rotationY: Math.PI / 2, feederId: 'LV-CITY-STH', voltageKv: 0.4 },
 ];
 
 export const CONVENTIONAL_SPANS: ConventionalSpanSpec[] = (() => {
@@ -1122,12 +1710,36 @@ export const CONVENTIONAL_SPANS: ConventionalSpanSpec[] = (() => {
   for (let i = 0; i < mvChain.length - 1; i++) {
     addMv(`conv_seg_mv_${i + 1}`, mvChain[i].pos, mvChain[i].rot, mvChain[i + 1].pos, mvChain[i + 1].rot);
   }
-  // South Boulevard MV spur from conv_mv_w2 -> conv_mv_s1 -> conv_mv_s2
+  // South Boulevard MV spur from conv_mv_w2 -> conv_mv_s1 -> conv_mv_s2 -> South Transit spur
   const w2 = poleById.get('conv_mv_w2')!;
   const s1 = poleById.get('conv_mv_s1')!;
   const s2 = poleById.get('conv_mv_s2')!;
+  const sth1 = poleById.get('conv_mv_sth1')!;
+  const sth2 = poleById.get('conv_mv_sth2')!;
   addMv('conv_seg_mv_s1', w2.position, w2.rotationY, s1.position, s1.rotationY);
   addMv('conv_seg_mv_s2', s1.position, s1.rotationY, s2.position, s2.rotationY);
+  addMv('conv_seg_mv_sth1', s2.position, s2.rotationY, sth1.position, sth1.rotationY);
+  addMv('conv_seg_mv_sth2', sth1.position, sth1.rotationY, sth2.position, sth2.rotationY);
+
+  // Outer East Stadium + University MV branch from conv_mv_e2 -> oe0 -> oe1 -> oe2 -> oe3 -> sch1
+  const e2 = poleById.get('conv_mv_e2')!;
+  const oe0 = poleById.get('conv_mv_oe0')!;
+  const oe1 = poleById.get('conv_mv_oe1')!;
+  const oe2 = poleById.get('conv_mv_oe2')!;
+  const oe3 = poleById.get('conv_mv_oe3')!;
+  const sch1 = poleById.get('conv_mv_sch1')!;
+  addMv('conv_seg_mv_oe0', e2.position, e2.rotationY, oe0.position, oe0.rotationY);
+  addMv('conv_seg_mv_oe1', oe0.position, oe0.rotationY, oe1.position, oe1.rotationY);
+  addMv('conv_seg_mv_oe2', oe1.position, oe1.rotationY, oe2.position, oe2.rotationY);
+  addMv('conv_seg_mv_oe3', oe2.position, oe2.rotationY, oe3.position, oe3.rotationY);
+  addMv('conv_seg_mv_sch1', poleById.get('conv_mv_n5')!.position, poleById.get('conv_mv_n5')!.rotationY, sch1.position, sch1.rotationY);
+
+  // Outer West Clinic/Market/Church MV branch from conv_mv_w5 -> ow0 -> ow1
+  const w5 = poleById.get('conv_mv_w5')!;
+  const ow0 = poleById.get('conv_mv_ow0')!;
+  const ow1 = poleById.get('conv_mv_ow1')!;
+  addMv('conv_seg_mv_ow0', w5.position, w5.rotationY, ow0.position, ow0.rotationY);
+  addMv('conv_seg_mv_ow1', ow0.position, ow0.rotationY, ow1.position, ow1.rotationY);
 
   const addLvChain = (prefix: string, feederId: string, start: [number, number, number], ids: string[]) => {
     let prevPos = start;
@@ -1159,6 +1771,18 @@ export const CONVENTIONAL_SPANS: ConventionalSpanSpec[] = (() => {
   addLvChain('conv_lv_en', 'LV-CITY-B2', [131, 0, 14], ['conv_lv_e1', 'conv_lv_e2', 'conv_lv_e3']);
   addLvChain('conv_lv_es', 'LV-CITY-B2', [131, 0, 14], ['conv_lv_e4', 'conv_lv_e5']);
   addLvChain('conv_lv_es2', 'LV-CITY-B2', [131, 0, 14], ['conv_lv_e4', 'conv_lv_e6']);
+
+  // Outer LV feeders
+  addLvChain('conv_lv_stad_n', 'LV-CITY-STADIUM', [211.5, 0, -14], ['conv_lv_st1', 'conv_lv_st2']);
+  addLvChain('conv_lv_stad_s', 'LV-CITY-STADIUM', [211.5, 0, -14], ['conv_lv_pk1', 'conv_lv_ev1']);
+  addLvChain('conv_lv_uni_w', 'LV-CITY-UNI', [211.5, 0, -162], ['conv_lv_uni1']);
+  addLvChain('conv_lv_uni_e', 'LV-CITY-UNI', [211.5, 0, -162], ['conv_lv_uni2', 'conv_lv_uni3']);
+  addLvChain('conv_lv_sch_w', 'LV-CITY-SCH', [74, 0, -162], ['conv_lv_sch1', 'conv_lv_sch2']);
+  addLvChain('conv_lv_sch_e', 'LV-CITY-SCH', [74, 0, -162], ['conv_lv_sch3']);
+  addLvChain('conv_lv_w2n', 'LV-CITY-W2', [-212.5, 0, -14], ['conv_lv_w2b', 'conv_lv_w2a']);
+  addLvChain('conv_lv_w2s', 'LV-CITY-W2', [-212.5, 0, -14], ['conv_lv_w2c', 'conv_lv_w2d']);
+  addLvChain('conv_lv_sthw', 'LV-CITY-STH', [10, 0, 155.5], ['conv_lv_sth1', 'conv_lv_sth2']);
+  addLvChain('conv_lv_sthe', 'LV-CITY-STH', [10, 0, 155.5], ['conv_lv_sth3', 'conv_lv_sth4', 'conv_lv_sth5']);
 
   // Service drops from nearest LV pole to each conventional city building wall meter height
   const bldgDropTargets: [string, string][] = [
@@ -1195,6 +1819,26 @@ export const CONVENTIONAL_SPANS: ConventionalSpanSpec[] = (() => {
     ['conv_lv_e4', 're_villa_3storey_4'],
     ['conv_lv_e5', 're_townhouse_east_2'],
     ['conv_lv_e6', 'com_se_arcade'],
+    // Outer civic, university, stadium & outer apartments
+    ['conv_lv_st1', 'civic_adama_stadium'],
+    ['conv_lv_st2', 'apt_g4_stadium_north'],
+    ['conv_lv_pk1', 'civic_neighborhood_park'],
+    ['conv_lv_ev1', 're_villa_stadium_view'],
+    ['conv_lv_uni1', 'edu_university_halls_w'],
+    ['conv_lv_uni2', 'edu_university_library'],
+    ['conv_lv_uni3', 'edu_university_labs_e'],
+    ['conv_lv_sch1', 'edu_primary_secondary_school'],
+    ['conv_lv_sch2', 'edu_school_sports_field'],
+    ['conv_lv_sch3', 'apt_g3_north_schoolview'],
+    ['conv_lv_w2a', 'health_adama_clinic_pharmacy'],
+    ['conv_lv_w2b', 'com_west_gebeya_market'],
+    ['conv_lv_w2c', 'civic_orthodox_church'],
+    ['conv_lv_w2d', 'apt_g3_west_heights'],
+    ['conv_lv_sth1', 'com_central_bus_terminal'],
+    ['conv_lv_sth2', 'com_adama_grand_hotel'],
+    ['conv_lv_sth3', 'edu_daycare_kg'],
+    ['conv_lv_sth4', 'apt_g4_south_parkview'],
+    ['conv_lv_sth5', 'apt_g3_east_gateway'],
   ];
 
   const bldgById = new Map(URBAN_BUILDINGS.map((b) => [b.id, b]));
@@ -1290,12 +1934,18 @@ export function computeUrbanElementTelemetry(
       details: [
         `Urban District: ${
           bldg.zone === 'zone_a_apartments'
-            ? 'Zone A · Modern G+5/G+6 Apartments'
+            ? 'Zone A · Modern G+3 to G+6 Apartments'
             : bldg.zone === 'zone_b_realestate'
             ? 'Zone B · Modern Real-Estate Estate'
             : bldg.zone === 'zone_c_ordinary'
             ? 'Zone C · Ordinary Ethiopian Neighborhood'
-            : 'Zone D · Commercial & Civic Street'
+            : bldg.zone === 'zone_e_education'
+            ? 'Zone E · Adama University & Public Schools'
+            : bldg.zone === 'zone_f_sports_parks'
+            ? 'Zone F · Adama Stadium & Public Parks'
+            : bldg.zone === 'zone_g_transit_health'
+            ? 'Zone G · Transit Terminal, Clinic & Hospitality'
+            : 'Zone D · Commercial, Market & Civic Street'
         }`,
         `Storeys: G+${Math.max(0, bldg.floors - 1)} (${bldg.floors} floors)`,
         'Grid Type: Conventional EEU Distribution (Standard Meter · No Smart Grid)',
