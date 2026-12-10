@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { useFrame } from '@react-three/fiber';
 import { Line } from '@react-three/drei';
 import { HourlySimulationStep, SensorKind } from '../../types/microgrid';
+import { getVisualSpeedMultiplier } from '../../utils/playbackTiming';
 import {
   HV_TOWER_SPECS,
   HvTowerSpec,
@@ -1286,7 +1287,8 @@ export const WindTurbineModel: React.FC<{
   step: HourlySimulationStep;
   isPlaying: boolean;
   speedMult: number;
-}> = ({ step, isPlaying, speedMult }) => {
+  guidedActive?: boolean;
+}> = ({ step, isPlaying, speedMult, guidedActive = false }) => {
   const rotorRef = useRef<THREE.Group>(null);
   const towerMat = useMemo(() => getWindTowerMaterial(), []);
   const steelMat = useMemo(() => getGalvanizedSteelMaterial(), []);
@@ -1346,8 +1348,9 @@ export const WindTurbineModel: React.FC<{
     if (!isPlaying || !rotorRef.current) return;
     const rpm = step.windRotorRpm ?? 0;
     if (rpm <= 0.05) return;
-    const dt = Math.min(delta, 0.05);
-    const radPerSec = (rpm / 60) * Math.PI * 2 * Math.min(2.2, 0.7 + speedMult * 0.2);
+    const dt = Math.min(delta, 0.12);
+    const rate = getVisualSpeedMultiplier(speedMult, guidedActive);
+    const radPerSec = (rpm / 60) * Math.PI * 2 * rate;
     rotorRef.current.rotation.z -= radPerSec * dt;
   });
 
@@ -1831,7 +1834,20 @@ export const ControlCentreModel: React.FC<{
     return { scadaCanvas: canvas, scadaTexture: texture };
   }, []);
 
+  const lastScadaSigRef = useRef<string>('');
+
   useEffect(() => {
+    const demandRounded = Math.round(step.totalDemandKw);
+    const pvRounded = Math.round(step.pvGenerationKw);
+    const windRounded = Math.round(step.windGenerationKw);
+    const socRounded = Math.round(step.batterySocPct);
+    const gridRounded = Math.round(step.gridImportKw);
+    const sig = `${demandRounded}|${pvRounded}|${windRounded}|${socRounded}|${gridRounded}|${
+      step.gridConnected ? 1 : 0
+    }|${step.networkStatus}|${step.label}`;
+    if (sig === lastScadaSigRef.current) return;
+    lastScadaSigRef.current = sig;
+
     drawScadaWallCanvas(scadaCanvas, {
       demandKw: step.totalDemandKw,
       pvKw: step.pvGenerationKw,
@@ -2096,14 +2112,25 @@ export const SensorNodeModel: React.FC<{
   statusColor: string;
   windSpeedMs?: number;
   isPlaying?: boolean;
-}> = ({ sensorKind, statusColor, windSpeedMs = 4, isPlaying = true }) => {
+  speedMult?: number;
+  guidedActive?: boolean;
+}> = ({
+  sensorKind,
+  statusColor,
+  windSpeedMs = 4,
+  isPlaying = true,
+  speedMult = 1,
+  guidedActive = false,
+}) => {
   const steelMat = useMemo(() => getGalvanizedSteelMaterial(), []);
   const concreteMat = useMemo(() => getSpunConcretePoleMaterial(), []);
   const anemRef = useRef<THREE.Group>(null);
 
   useFrame((_, delta) => {
     if (!isPlaying || !anemRef.current || windSpeedMs <= 0.2) return;
-    anemRef.current.rotation.y += Math.min(delta, 0.05) * (1.2 + windSpeedMs * 0.45);
+    const dt = Math.min(delta, 0.12);
+    const rate = getVisualSpeedMultiplier(speedMult, guidedActive);
+    anemRef.current.rotation.y += dt * (1.2 + windSpeedMs * 0.45) * rate;
   });
 
   if (sensorKind === 'weather_station') {

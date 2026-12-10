@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import type { InstantWeatherState, SolarGeometry } from '../../types/microgrid';
+import { getVisualSpeedMultiplier } from '../../utils/playbackTiming';
 import { UNIT_BOX_GEO } from './sharedPrimitives';
 
 const _dummy = new THREE.Object3D();
@@ -12,6 +13,7 @@ interface WeatherEffects3DProps {
   weather: InstantWeatherState;
   isPlaying: boolean;
   speedMult: number;
+  guidedActive?: boolean;
   visible: boolean;
   starCount?: number;
   cloudCount?: number;
@@ -24,6 +26,7 @@ const WeatherEffects3DInner: React.FC<WeatherEffects3DProps> = ({
   weather,
   isPlaying,
   speedMult,
+  guidedActive = false,
   visible,
   starCount = 300,
   cloudCount = 22,
@@ -165,6 +168,7 @@ const WeatherEffects3DInner: React.FC<WeatherEffects3DProps> = ({
 
   const timeRef = useRef(0);
   const flashRef = useRef(0);
+  const lastFlashEmitRef = useRef(0);
 
   const updateCloudsAndRain = (t: number) => {
     const windRad = ((weather.windDirectionDeg ?? 115) * Math.PI) / 180;
@@ -224,7 +228,6 @@ const WeatherEffects3DInner: React.FC<WeatherEffects3DProps> = ({
 
   useFrame((_, delta) => {
     if (!visible) return;
-    // Skip continuous matrix writes when scene is paused unless rain is actively falling
     if (!isPlaying && !rainActive) {
       if (flashRef.current > 0 && onLightningFlash) {
         flashRef.current = 0;
@@ -232,8 +235,8 @@ const WeatherEffects3DInner: React.FC<WeatherEffects3DProps> = ({
       }
       return;
     }
-    const dt = Math.min(delta, 0.05);
-    const visualRate = isPlaying ? Math.min(3.5, 0.8 + Math.log10(Math.max(1, speedMult)) * 0.9) : 0.45;
+    const dt = Math.min(delta, 0.12);
+    const visualRate = isPlaying ? Math.max(0.25, getVisualSpeedMultiplier(speedMult, guidedActive)) : 0.45;
     timeRef.current += dt * visualRate;
     updateCloudsAndRain(timeRef.current);
 
@@ -246,8 +249,10 @@ const WeatherEffects3DInner: React.FC<WeatherEffects3DProps> = ({
             : cycle > 0.14 && cycle < 0.2
             ? 0.65
             : 0;
-        if (Math.abs(flash - flashRef.current) > 0.05) {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (Math.abs(flash - flashRef.current) > 0.2 && now - lastFlashEmitRef.current > 85) {
           flashRef.current = flash;
+          lastFlashEmitRef.current = now;
           onLightningFlash(flash);
         }
       } else if (flashRef.current > 0) {

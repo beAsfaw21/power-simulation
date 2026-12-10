@@ -192,13 +192,13 @@ export const BottomSimulationDock: React.FC<BottomSimulationDockProps> = ({
             />
           </div>
 
-          {/* Speed Selector (0.5x to 600x) */}
+          {/* Clock Speed Selector (0.5x to 600x time-lapse) */}
           <div
             className="flex items-center gap-1 bg-[#07090E] border border-slate-700 rounded px-1.5 py-0.5"
-            title={getSpeedRateDescription(speedMult)}
+            title={`Simulation clock speed: ${getSpeedRateDescription(speedMult)}`}
           >
-            <label htmlFor="sim-speed-select" className="text-[10px] text-slate-400">
-              Speed
+            <label htmlFor="sim-speed-select" className="text-[10px] text-slate-400 whitespace-nowrap">
+              Clock
             </label>
             <select
               id="sim-speed-select"

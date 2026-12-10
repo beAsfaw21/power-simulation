@@ -38,6 +38,11 @@ import {
   loadSavedGraphicsQuality,
   saveGraphicsQuality,
 } from '../../utils/graphicsQuality';
+import {
+  GuidedAnchorCallout,
+  ProjectedSubjectBounds,
+  getCameraTransitionLambda,
+} from '../../utils/playbackTiming';
 import { setMaterialAnisotropyCap } from './proceduralMaterials';
 import { AdamaEnvironment } from './AdamaEnvironment';
 import { Asset3DModel, LAYER_CLASS_COLORS } from './AdamaStructures';
@@ -187,6 +192,8 @@ const _fogDust = new THREE.Color('#B9986E');
 const _fogMist = new THREE.Color('#9CAAB8');
 const _fogFinal = new THREE.Color();
 
+const _projVec = new THREE.Vector3();
+
 const SceneEnvironmentAndRig: React.FC<{
   step: HourlySimulationStep;
   solar: SolarGeometry;
@@ -197,6 +204,7 @@ const SceneEnvironmentAndRig: React.FC<{
   cameraMode: CameraModeId;
   modeVersion: number;
   isPlaying: boolean;
+  speedMult: number;
   darkBackdrop: boolean;
   lightningFlash: number;
   customFocusPose: {
@@ -206,6 +214,7 @@ const SceneEnvironmentAndRig: React.FC<{
     smoothLambda?: number;
   } | null;
   guidedActive: boolean;
+  onGuidedCameraArrived?: (nonce: number) => void;
   cameraActionsRef: React.MutableRefObject<{ zoomIn: () => void; zoomOut: () => void } | null>;
 }> = ({
   step,
@@ -217,10 +226,12 @@ const SceneEnvironmentAndRig: React.FC<{
   cameraMode,
   modeVersion,
   isPlaying,
+  speedMult,
   darkBackdrop,
   lightningFlash,
   customFocusPose,
   guidedActive,
+  onGuidedCameraArrived,
   cameraActionsRef,
 }) => {
   const { gl, scene, camera, invalidate } = useThree();
@@ -229,6 +240,9 @@ const SceneEnvironmentAndRig: React.FC<{
   const transitionLambdaRef = useRef(8);
   const desiredPosRef = useRef(new THREE.Vector3(...CAMERA_MODES.aerial.pos));
   const desiredTargetRef = useRef(new THREE.Vector3(...CAMERA_MODES.aerial.target));
+  const activeFocusNonceRef = useRef<number | null>(null);
+  const arrivalNotifiedRef = useRef(false);
+  const focusElapsedRef = useRef(0);
   const keysPressedRef = useRef<Set<string>>(new Set());
   const savedBeforeGuidedRef = useRef<{
     pos: [number, number, number];
@@ -349,29 +363,52 @@ const SceneEnvironmentAndRig: React.FC<{
     };
   }, [camera, cameraActionsRef, invalidate]);
 
-  // Adaptive demand-rendering invalidation loop: ticks only during active animation or rain/lightning
+  // Separate static state invalidation from the active animation loop so clock ticks never tear down the loop
+  useEffect(() => {
+    if (!isPageHidden) {
+      invalidate();
+    }
+  }, [
+    isPageHidden,
+    step,
+    solar.elevationDeg,
+    weather.cloudCoverPct,
+    weather.rainfallMmPerHr,
+    lightningFlash,
+    darkBackdrop,
+    invalidate,
+  ]);
+
+  const hasActiveWeatherAnim = weather.rainfallMmPerHr > 0.25 || lightningFlash > 0.01;
+
+  // Stable rAF-throttled demand invalidation loop for active playback / rain without timer resets
   useEffect(() => {
     if (isPageHidden) return;
     invalidate();
-    const needsAnimationLoop =
-      isPlaying || weather.rainfallMmPerHr > 0.25 || lightningFlash > 0.01;
-    if (!needsAnimationLoop) return;
-    const activeFps = Math.min(qualityConfig.maxActiveFps, isSoftwareGl ? 10 : 60);
-    const intervalMs = Math.max(16, Math.round(1000 / Math.max(1, activeFps)));
-    const timer = window.setInterval(() => {
-      invalidate();
-    }, intervalMs);
-    return () => window.clearInterval(timer);
+    if (!isPlaying && !hasActiveWeatherAnim) return;
+
+    const activeFps = Math.min(qualityConfig.maxActiveFps, isSoftwareGl ? 12 : 60);
+    const minFrameMs = 1000 / Math.max(1, activeFps);
+    let rafId = 0;
+    let lastTickMs = 0;
+
+    const tick = (nowMs: number) => {
+      if (nowMs - lastTickMs >= minFrameMs - 1) {
+        lastTickMs = nowMs;
+        invalidate();
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
   }, [
     isPageHidden,
     isPlaying,
+    hasActiveWeatherAnim,
     isSoftwareGl,
     qualityConfig.maxActiveFps,
-    weather.rainfallMmPerHr,
-    weather.cloudCoverPct,
-    solar.elevationDeg,
-    lightningFlash,
-    step.hourIndex,
     invalidate,
   ]);
 
@@ -430,35 +467,66 @@ const SceneEnvironmentAndRig: React.FC<{
   }, [cameraMode, modeVersion, invalidate, isSoftwareGl, camera]);
 
   useEffect(() => {
-    if (!customFocusPose) return;
+    if (!customFocusPose) {
+      activeFocusNonceRef.current = null;
+      return;
+    }
     desiredPosRef.current.set(...customFocusPose.pos);
     desiredTargetRef.current.set(...customFocusPose.target);
-    transitionLambdaRef.current = customFocusPose.smoothLambda ?? 8;
+    transitionLambdaRef.current = getCameraTransitionLambda(
+      customFocusPose.smoothLambda ?? 8,
+      speedMult,
+      guidedActive
+    );
+    activeFocusNonceRef.current = customFocusPose.nonce;
+    arrivalNotifiedRef.current = false;
+    focusElapsedRef.current = 0;
+
     if (controlsRef.current && isSoftwareGl) {
       camera.position.copy(desiredPosRef.current);
       controlsRef.current.target.copy(desiredTargetRef.current);
       controlsRef.current.update();
       transitioningRef.current = false;
+      arrivalNotifiedRef.current = true;
+      onGuidedCameraArrived?.(customFocusPose.nonce);
     } else {
       transitioningRef.current = true;
     }
     invalidate();
-  }, [customFocusPose, isSoftwareGl, camera, invalidate]);
+  }, [customFocusPose, isSoftwareGl, camera, invalidate, guidedActive, speedMult, onGuidedCameraArrived]);
 
   useFrame((_, delta) => {
     if (!controlsRef.current) return;
-    const dt = Math.min(delta, 0.05);
+    const dt = Math.min(delta, 0.12);
 
     if (transitioningRef.current) {
-      const alpha = 1 - Math.exp(-transitionLambdaRef.current * dt);
+      focusElapsedRef.current += dt;
+      const lambda = getCameraTransitionLambda(
+        customFocusPose?.smoothLambda ?? transitionLambdaRef.current,
+        speedMult,
+        guidedActive
+      );
+      const alpha = 1 - Math.exp(-lambda * dt);
       camera.position.lerp(desiredPosRef.current, alpha);
       controlsRef.current.target.lerp(desiredTargetRef.current, alpha);
       controlsRef.current.update();
-      if (
-        camera.position.distanceTo(desiredPosRef.current) < 0.28 &&
-        controlsRef.current.target.distanceTo(desiredTargetRef.current) < 0.25
-      ) {
+
+      const maxTravelSec = guidedActive ? Math.max(1.2, 4.2 / Math.max(0.5, speedMult)) : 4.5;
+      const converged =
+        camera.position.distanceTo(desiredPosRef.current) < 0.35 &&
+        controlsRef.current.target.distanceTo(desiredTargetRef.current) < 0.3;
+
+      if (converged || focusElapsedRef.current >= maxTravelSec) {
+        if (converged) {
+          camera.position.copy(desiredPosRef.current);
+          controlsRef.current.target.copy(desiredTargetRef.current);
+          controlsRef.current.update();
+        }
         transitioningRef.current = false;
+        if (!arrivalNotifiedRef.current && activeFocusNonceRef.current !== null) {
+          arrivalNotifiedRef.current = true;
+          onGuidedCameraArrived?.(activeFocusNonceRef.current);
+        }
       } else {
         invalidate();
       }
@@ -591,11 +659,197 @@ const SceneEnvironmentAndRig: React.FC<{
         target={[-4, 8, -16]}
         onStart={() => {
           transitioningRef.current = false;
+          if (!arrivalNotifiedRef.current && activeFocusNonceRef.current !== null) {
+            arrivalNotifiedRef.current = true;
+            onGuidedCameraArrived?.(activeFocusNonceRef.current);
+          }
         }}
         onChange={() => invalidate()}
       />
     </>
   );
+};
+
+function getAnchorSublabel(asset: MicrogridAsset, step: HourlySimulationStep): string {
+  if (asset.type === 'solar_pv') return `${step.pvGenerationKw.toFixed(0)} kW PV`;
+  if (asset.type === 'wind_turbine') return `${step.windGenerationKw.toFixed(0)} kW Wind`;
+  if (asset.type === 'bess') return `${step.batterySocPct.toFixed(0)}% SoC`;
+  if (asset.type === 'control_centre') return step.networkStatus;
+  if (asset.type === 'substation' || asset.type === 'hv_transmission') {
+    return step.gridConnected ? `${step.gridImportKw.toFixed(0)} kW Grid` : 'Grid Offline';
+  }
+  const alloc = step.allocations.find((a) => a.assetId === asset.id);
+  if (alloc) {
+    return `${alloc.allocatedKw.toFixed(0)}/${alloc.demandKw.toFixed(0)} kW`;
+  }
+  return asset.busId;
+}
+
+const GuidedSubjectTracker: React.FC<{
+  active: boolean;
+  assets: MicrogridAsset[];
+  step: HourlySimulationStep;
+  selectedAssetId: string;
+  highlightedAssetIds: string[];
+  onUpdate?: (bounds: ProjectedSubjectBounds | null, callouts: GuidedAnchorCallout[]) => void;
+}> = ({ active, assets, step, selectedAssetId, highlightedAssetIds, onUpdate }) => {
+  const { camera } = useThree();
+  const lastEmitMsRef = useRef(0);
+  const lastSigRef = useRef('');
+
+  const trackedAssets = useMemo(() => {
+    if (!active) return [];
+    const byId = new Map(assets.map((a) => [a.id, a]));
+    const ids = Array.from(new Set([selectedAssetId, ...highlightedAssetIds]));
+    return ids
+      .map((id) => {
+        if (id === PCC_INTERTIE_SPEC.id) {
+          return {
+            id: PCC_INTERTIE_SPEC.id,
+            name: PCC_INTERTIE_SPEC.name,
+            type: 'pcc' as const,
+            position: PCC_INTERTIE_SPEC.position,
+            footprint: [8, 6, 8] as [number, number, number],
+            assetRef: null as MicrogridAsset | null,
+          };
+        }
+        const a = byId.get(id);
+        if (!a) return null;
+        return {
+          id: a.id,
+          name: a.name.split('(')[0].split('·')[0].trim().slice(0, 26),
+          type: a.type,
+          position: a.position,
+          footprint: a.footprint,
+          assetRef: a,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  }, [active, assets, selectedAssetId, highlightedAssetIds]);
+
+  const computeAndEmit = (force: boolean) => {
+    if (!onUpdate) return;
+    if (!active || trackedAssets.length === 0) {
+      if (lastSigRef.current !== 'none') {
+        lastSigRef.current = 'none';
+        onUpdate(null, []);
+      }
+      return;
+    }
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (!force && now - lastEmitMsRef.current < 110) return;
+
+    camera.updateMatrixWorld();
+
+    // Primary bounding projection focuses on selected asset + up to 2 secondary focus assets
+    // so the card moves away from the exact object currently explained without flagging the whole map
+    const boundTargets = trackedAssets.slice(0, 3);
+    let minX = 1;
+    let maxX = 0;
+    let minY = 1;
+    let maxY = 0;
+    let anyVisible = false;
+
+    for (const item of boundTargets) {
+      const [px, py, pz] = item.position;
+      const hx = Math.max(3, item.footprint[0] * 0.55);
+      const hy = Math.max(3, item.footprint[1]);
+      const hz = Math.max(3, item.footprint[2] * 0.55);
+      const samplePts: [number, number, number][] = [
+        [px, py + hy * 0.5, pz],
+        [px - hx, py, pz - hz],
+        [px + hx, py, pz - hz],
+        [px - hx, py + hy, pz + hz],
+        [px + hx, py + hy, pz + hz],
+      ];
+      for (const pt of samplePts) {
+        _projVec.set(pt[0], pt[1], pt[2]).project(camera);
+        if (_projVec.z >= -1 && _projVec.z <= 1) {
+          const nx = (_projVec.x + 1) * 0.5;
+          const ny = (1 - _projVec.y) * 0.5;
+          if (nx >= -0.05 && nx <= 1.05 && ny >= -0.05 && ny <= 1.05) {
+            anyVisible = true;
+            minX = Math.min(minX, Math.max(0, nx));
+            maxX = Math.max(maxX, Math.min(1, nx));
+            minY = Math.min(minY, Math.max(0, ny));
+            maxY = Math.max(maxY, Math.min(1, ny));
+          }
+        }
+      }
+    }
+
+    const bounds: ProjectedSubjectBounds | null = anyVisible
+      ? {
+          minX,
+          maxX,
+          minY,
+          maxY,
+          centerX: (minX + maxX) / 2,
+          centerY: (minY + maxY) / 2,
+          visible: true,
+        }
+      : null;
+
+    const callouts: GuidedAnchorCallout[] = trackedAssets.slice(0, 4).map((item, idx) => {
+      const anchorY = item.position[1] + Math.max(4.5, item.footprint[1] + 2.2);
+      _projVec.set(item.position[0], anchorY, item.position[2]).project(camera);
+      const nx = (_projVec.x + 1) * 0.5;
+      const ny = (1 - _projVec.y) * 0.5;
+      const visible =
+        _projVec.z >= -1 &&
+        _projVec.z <= 1 &&
+        nx >= 0.06 &&
+        nx <= 0.94 &&
+        ny >= 0.14 &&
+        ny <= 0.86;
+      const sublabel =
+        item.id === PCC_INTERTIE_SPEC.id
+          ? step.gridConnected
+            ? 'PCC Closed'
+            : 'PCC Isolated'
+          : item.assetRef
+          ? getAnchorSublabel(item.assetRef, step)
+          : '';
+      return {
+        assetId: item.id,
+        label: item.name,
+        sublabel,
+        nx,
+        ny,
+        visible,
+        isPrimary: idx === 0,
+      };
+    });
+
+    const sig = `${
+      bounds
+        ? `${Math.round(bounds.minX * 40)}_${Math.round(bounds.maxX * 40)}_${Math.round(
+            bounds.minY * 40
+          )}_${Math.round(bounds.maxY * 40)}`
+        : 'nv'
+    }|${callouts
+      .map((c) => `${c.assetId}:${c.visible ? 1 : 0}:${Math.round(c.nx * 40)}:${Math.round(c.ny * 40)}:${c.sublabel}`)
+      .join(';')}`;
+
+    if (force || sig !== lastSigRef.current) {
+      lastSigRef.current = sig;
+      lastEmitMsRef.current = now;
+      onUpdate(bounds, callouts);
+    }
+  };
+
+  useEffect(() => {
+    computeAndEmit(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, trackedAssets, step.hourIndex, step.gridConnected, step.pvGenerationKw, step.batterySocPct]);
+
+  useFrame(() => {
+    if (!active) return;
+    computeAndEmit(false);
+  });
+
+  return null;
 };
 
 const MeasureDistanceOverlay: React.FC<{
@@ -753,6 +1007,7 @@ export interface GuidedSceneOverlay {
   showCommsNetwork: boolean;
   showMicrogridBoundary: boolean;
   isPlaying: boolean;
+  speed?: number;
 }
 
 interface AdamaNeighborhoodSceneProps {
@@ -773,6 +1028,11 @@ interface AdamaNeighborhoodSceneProps {
   showActualGisLayer: boolean;
   focusRequest?: { buildingId: string; nonce: number } | null;
   guidedOverlay?: GuidedSceneOverlay | null;
+  onGuidedCameraArrived?: (nonce: number) => void;
+  onGuidedSubjectUpdate?: (
+    bounds: ProjectedSubjectBounds | null,
+    callouts: GuidedAnchorCallout[]
+  ) => void;
 }
 
 export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
@@ -793,6 +1053,8 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
   showActualGisLayer,
   focusRequest = null,
   guidedOverlay = null,
+  onGuidedCameraArrived,
+  onGuidedSubjectUpdate,
 }) => {
   const isSoftwareGl = useMemo(() => detectSoftwareWebGL(), []);
   const [qualityPreset, setQualityPreset] = useState<GraphicsQualityPreset>(
@@ -822,6 +1084,7 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
   const [lightningFlash, setLightningFlash] = useState(0);
 
   const guidedActive = Boolean(guidedOverlay?.active);
+  const effectiveSpeedMult = guidedActive ? (guidedOverlay?.speed ?? speedMult) : speedMult;
   const effectiveShowFlows = guidedActive ? Boolean(guidedOverlay?.showFlows) : showFlows;
   const effectiveShowLabels = guidedActive ? Boolean(guidedOverlay?.showLabels) : showLabels;
   const effectiveShowComms = guidedActive ? Boolean(guidedOverlay?.showCommsNetwork) : showCommsNetwork;
@@ -1020,18 +1283,30 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
             cameraMode={cameraMode}
             modeVersion={modeVersion}
             isPlaying={effectiveIsPlaying}
+            speedMult={effectiveSpeedMult}
             darkBackdrop={!showTerrain || undergroundView}
             lightningFlash={lightningFlash}
             customFocusPose={customFocusPose}
             guidedActive={guidedActive}
+            onGuidedCameraArrived={onGuidedCameraArrived}
             cameraActionsRef={cameraActionsRef}
+          />
+
+          <GuidedSubjectTracker
+            active={guidedActive}
+            assets={assets}
+            step={step}
+            selectedAssetId={selectedAssetId}
+            highlightedAssetIds={guidedOverlay?.highlightedAssetIds ?? []}
+            onUpdate={onGuidedSubjectUpdate}
           />
 
           <WeatherEffects3D
             solar={solar}
             weather={weather}
             isPlaying={effectiveIsPlaying}
-            speedMult={speedMult}
+            speedMult={effectiveSpeedMult}
+            guidedActive={guidedActive}
             visible={!undergroundView}
             starCount={qualityConfig.starCount}
             cloudCount={qualityConfig.cloudCount}
@@ -1052,7 +1327,8 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
               gridOnline={step.gridConnected}
               streetLightsPowered={step.totalServedKw > 10}
               isPlaying={effectiveIsPlaying}
-              speedMult={speedMult}
+              speedMult={effectiveSpeedMult}
+              guidedActive={guidedActive}
               undergroundView={undergroundView}
               showBuildings={showBuildings}
               showTerrain={showTerrain}
@@ -1106,6 +1382,8 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
               visible={effectiveShowComms && !undergroundView}
               floodActive={floodActive}
               isPlaying={effectiveIsPlaying}
+              speedMult={effectiveSpeedMult}
+              guidedActive={guidedActive}
             />
 
             <MicrogridBoundaryOverlay
@@ -1135,7 +1413,8 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
                   isNight={isNight}
                   lightDimFactor={solar.streetlightDimFactor}
                   isPlaying={effectiveIsPlaying}
-                  speedMult={speedMult}
+                  speedMult={effectiveSpeedMult}
+                  guidedActive={guidedActive}
                   onSelect={(id) => {
                     if (!measureMode) onSelectAsset(id);
                   }}
@@ -1147,7 +1426,8 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
             {effectiveShowFlows && (
               <EnergyFlowParticles
                 step={step}
-                speedMult={speedMult}
+                speedMult={effectiveSpeedMult}
+                guidedActive={guidedActive}
                 floodActive={floodActive}
                 isPlaying={effectiveIsPlaying}
                 particlesPerTrack={qualityConfig.flowParticlesPerTrack}

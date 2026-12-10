@@ -39,16 +39,21 @@ import { CommunityRooftopSolarView } from './components/views/CommunityRooftopSo
 import { TeamProgressView } from './components/views/TeamProgressView';
 import { ScientificRegisterView } from './components/views/ScientificRegisterView';
 import { WelcomeIntroModal } from './components/WelcomeIntroModal';
-import {
-  GuidedPlaybackSpeed,
-  GuidedSimulationOverlay,
-} from './components/GuidedSimulationOverlay';
+import { GuidedSimulationOverlay } from './components/GuidedSimulationOverlay';
 import {
   CINEMATIC_OVERVIEW_STEPS,
   ExperienceMode,
   GUIDED_SIMULATION_STEPS,
 } from './data/guidedExperiences';
 import { exportSimulationCsv } from './utils/exportUtils';
+import {
+  GuidedAnchorCallout,
+  GuidedPlaybackSpeed,
+  ProjectedSubjectBounds,
+  evaluateGuidedStepState,
+  getGuidedVoiceRate,
+  sliceRemainingNarration,
+} from './utils/playbackTiming';
 
 const TEAM_STORAGE_KEY = 'adama_microgrid_team_tasks_v1';
 const BACKEND_URL_STORAGE_KEY = 'adama_python_backend_url_v1';
@@ -59,10 +64,13 @@ interface ExperienceSessionState {
   mode: ExperienceMode;
   stepIndex: number;
   elapsedStepSec: number;
+  cameraElapsedSec: number;
   isPlaying: boolean;
   speed: GuidedPlaybackSpeed;
   voiceEnabled: boolean;
   cameraNonce: number;
+  cameraArrivedNonce: number;
+  narrationFinished: boolean;
 }
 
 export default function App() {
@@ -85,7 +93,14 @@ export default function App() {
   const [speedMult, setSpeedMult] = useState<SimulationSpeed>(60); // 60x = 1 sim hr / real min
   const [simSeconds, setSimSeconds] = useState<number>(11 * 3600 + 30 * 60); // 11:30:00 EAT default
   const simSecondsRef = useRef<number>(simSeconds);
-  simSecondsRef.current = simSeconds;
+  const simulationDateRef = useRef<string>(simulationDate);
+  simulationDateRef.current = simulationDate;
+
+  const commitSimSeconds = useCallback((nextSec: number) => {
+    const safeSec = Number.isFinite(nextSec) ? Math.max(0, nextSec) : 0;
+    simSecondsRef.current = safeSec;
+    setSimSeconds(safeSec);
+  }, []);
 
   // Live Weather Feed State (Mode A)
   const [liveWeather, setLiveWeather] = useState<LiveWeatherPayload | null>(null);
@@ -129,6 +144,11 @@ export default function App() {
     }
   });
   const [experience, setExperience] = useState<ExperienceSessionState | null>(null);
+  const experienceRef = useRef<ExperienceSessionState | null>(null);
+  experienceRef.current = experience;
+  const [guidedSubjectBounds, setGuidedSubjectBounds] = useState<ProjectedSubjectBounds | null>(null);
+  const [guidedAnchorCallouts, setGuidedAnchorCallouts] = useState<GuidedAnchorCallout[]>([]);
+
   const preExperienceSnapshotRef = useRef<{
     scenarioId: ScenarioId;
     params: SimulationParams;
@@ -278,7 +298,7 @@ export default function App() {
     refreshBackendStatus();
   }, [refreshBackendStatus]);
 
-  // Local transparent TypeScript prototype model (coupled to simulationDate, weather, and Mode A/B)
+  // Local transparent TypeScript prototype model (coupled to simulationDate, weather, and Mode A/B; independent of playback speed)
   const localPrototypeResult = useMemo(
     () => ({
       ...runMicrogridSimulation(
@@ -287,13 +307,12 @@ export default function App() {
         ADAMA_ASSETS,
         liveWeather
       ),
-      simulationSpeed: speedMult,
       pythonBackendConnected: false,
     }),
-    [params, simulationDate, activeScenarioId, liveWeather, speedMult]
+    [params, simulationDate, activeScenarioId, liveWeather]
   );
 
-  // When Python FastAPI backend is connected, fetch live Python solver results
+  // When Python FastAPI backend is connected, fetch live Python solver results (independent of playback speed)
   useEffect(() => {
     if (!backendStatus.connected) {
       setBackendSimResult(null);
@@ -323,7 +342,6 @@ export default function App() {
           setBackendSimResult({
             ...data,
             simulationDate,
-            simulationSpeed: speedMult,
             pythonBackendConnected: true,
           });
         }
@@ -342,27 +360,26 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [backendStatus.connected, backendStatus.backendUrl, params, simulationDate, activeScenarioId, speedMult]);
+  }, [backendStatus.connected, backendStatus.backendUrl, params, simulationDate, activeScenarioId]);
 
   const simulationResult =
     backendStatus.connected && backendSimResult ? backendSimResult : localPrototypeResult;
 
-  const horizonSeconds = simulationResult.steps.length * 3600;
+  const horizonSeconds = Math.max(3600, simulationResult.steps.length * 3600);
 
   // Clamp simSeconds if horizon shrinks from 72h back to 24h
   useEffect(() => {
     if (simSeconds >= horizonSeconds) {
-      setSimSeconds((prev) => prev % horizonSeconds);
+      commitSimSeconds(simSeconds % horizonSeconds);
     }
-  }, [horizonSeconds, simSeconds]);
+  }, [horizonSeconds, simSeconds, commitSimSeconds]);
 
-  // Single centralized simulation clock loop (pauses cleanly when tab is hidden; throttled HUD commits)
+  // Single centralized simulation clock loop (reads/updates simSecondsRef so seeks never get overwritten)
   useEffect(() => {
     if (!isPlaying) return;
     let rafId = 0;
     let lastTs = performance.now();
     let lastCommitTs = lastTs;
-    let accumSimSec = simSecondsRef.current;
     let isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
 
     const onVisibilityChange = () => {
@@ -379,24 +396,24 @@ export default function App() {
       if (!isHidden) {
         const dtRealSec = Math.min(0.25, Math.max(0, (now - lastTs) / 1000));
         lastTs = now;
-        accumSimSec += dtRealSec * speedMult;
+        let nextSec = simSecondsRef.current + dtRealSec * speedMult;
 
-        if (accumSimSec >= horizonSeconds) {
-          const rolledCycles = Math.floor(accumSimSec / horizonSeconds);
+        if (nextSec >= horizonSeconds) {
+          const rolledCycles = Math.floor(nextSec / horizonSeconds);
           const daysToAdd = rolledCycles * Math.max(1, Math.round(horizonSeconds / 86400));
-          accumSimSec = accumSimSec % horizonSeconds;
-          setSimulationDate((prevDate) => {
-            const next = addDaysToDateIso(prevDate, daysToAdd);
-            setParams((p) => ({ ...p, simulationDate: next }));
-            return next;
-          });
+          nextSec = nextSec % horizonSeconds;
+          const nextDate = addDaysToDateIso(simulationDateRef.current, daysToAdd);
+          simulationDateRef.current = nextDate;
+          setSimulationDate(nextDate);
+          setParams((p) => ({ ...p, simulationDate: nextDate }));
         }
+
+        simSecondsRef.current = nextSec;
 
         // Commit at ~5.5 Hz (180 ms) to cut full-app React reconciliation while keeping HUD clock responsive
         if (now - lastCommitTs >= 180) {
           lastCommitTs = now;
-          simSecondsRef.current = accumSimSec;
-          setSimSeconds(accumSimSec);
+          setSimSeconds(nextSec);
         }
       } else {
         lastTs = now;
@@ -411,7 +428,6 @@ export default function App() {
         document.removeEventListener('visibilitychange', onVisibilityChange);
       }
       window.cancelAnimationFrame(rafId);
-      setSimSeconds(accumSimSec % horizonSeconds);
     };
   }, [isPlaying, speedMult, horizonSeconds]);
 
@@ -461,7 +477,7 @@ export default function App() {
       scenario.patchParams.outageDurationHours < 24
         ? scenario.patchParams.outageStartHour
         : 12;
-    setSimSeconds(targetHour * 3600);
+    commitSimSeconds(targetHour * 3600);
   };
 
   const handleRunHorizon = (hours: 24 | 72) => {
@@ -473,17 +489,17 @@ export default function App() {
           ? 72
           : Math.min(prev.outageDurationHours, hours),
     }));
-    setSimSeconds(0);
+    commitSimSeconds(0);
     setIsPlaying(true);
   };
 
   const handleRestartDay = () => {
-    const dayStartSec = Math.floor(simSeconds / 86400) * 86400;
-    setSimSeconds(dayStartSec);
+    const dayStartSec = Math.floor(simSecondsRef.current / 86400) * 86400;
+    commitSimSeconds(dayStartSec);
   };
 
   const handleJumpToSolarMilestone = (milestone: 'sunrise' | 'noon' | 'sunset' | 'midnight') => {
-    const dayBase = Math.floor(simSeconds / 86400) * 86400;
+    const dayBase = Math.floor(simSecondsRef.current / 86400) * 86400;
     const targetOffset =
       milestone === 'sunrise'
         ? currentSolar.sunriseSeconds
@@ -492,16 +508,17 @@ export default function App() {
         : milestone === 'sunset'
         ? currentSolar.sunsetSeconds
         : 0;
-    setSimSeconds(dayBase + targetOffset);
+    commitSimSeconds(dayBase + targetOffset);
   };
 
   const handleReset = () => {
     const today = getTodayEthiopiaDateIso();
     setIsPlaying(false);
     setActiveScenarioId('A');
+    simulationDateRef.current = today;
     setSimulationDate(today);
     setParams({ ...DEFAULT_SIMULATION_PARAMS, simulationDate: today });
-    setSimSeconds(11 * 3600 + 30 * 60);
+    commitSimSeconds(11 * 3600 + 30 * 60);
     setSpeedMult(60);
   };
 
@@ -528,7 +545,12 @@ export default function App() {
     return activeExperienceSteps[experience.stepIndex] ?? activeExperienceSteps[0];
   }, [activeExperienceSteps, experience]);
 
+  const speechTokenRef = useRef(0);
+  const spokenCharBaseRef = useRef(0);
+  const spokenCharOffsetRef = useRef(0);
+
   const stopSpeech = useCallback(() => {
+    speechTokenRef.current += 1;
     if (!voiceSupported) return;
     try {
       window.speechSynthesis.cancel();
@@ -536,6 +558,46 @@ export default function App() {
       // ignore speech errors
     }
   }, [voiceSupported]);
+
+  const speakGuidedNarration = useCallback(
+    (fullText: string, charOffset: number, speed: GuidedPlaybackSpeed) => {
+      if (!voiceSupported) return;
+      stopSpeech();
+      const remaining = sliceRemainingNarration(fullText, charOffset);
+      if (!remaining) {
+        setExperience((prev) => (prev ? { ...prev, narrationFinished: true } : null));
+        return;
+      }
+      const token = ++speechTokenRef.current;
+      spokenCharBaseRef.current = charOffset;
+      spokenCharOffsetRef.current = 0;
+
+      try {
+        const utter = new SpeechSynthesisUtterance(remaining);
+        utter.rate = getGuidedVoiceRate(speed);
+        utter.pitch = 1.0;
+        utter.onboundary = (ev) => {
+          if (speechTokenRef.current === token && typeof ev.charIndex === 'number') {
+            spokenCharOffsetRef.current = ev.charIndex;
+          }
+        };
+        utter.onend = () => {
+          if (speechTokenRef.current === token) {
+            setExperience((prev) => (prev ? { ...prev, narrationFinished: true } : null));
+          }
+        };
+        utter.onerror = () => {
+          if (speechTokenRef.current === token) {
+            setExperience((prev) => (prev ? { ...prev, narrationFinished: true } : null));
+          }
+        };
+        window.speechSynthesis.speak(utter);
+      } catch {
+        setExperience((prev) => (prev ? { ...prev, narrationFinished: true } : null));
+      }
+    },
+    [voiceSupported, stopSpeech]
+  );
 
   const applyExperienceStep = useCallback(
     (mode: ExperienceMode, stepIndex: number) => {
@@ -550,12 +612,12 @@ export default function App() {
       setParams({
         ...DEFAULT_SIMULATION_PARAMS,
         ...stepMeta.simParamsPatch,
-        simulationDate,
+        simulationDate: simulationDateRef.current,
       });
       setSelectedAssetId(stepMeta.selectedAssetId);
-      setSimSeconds(stepMeta.simStartSeconds);
+      commitSimSeconds(stepMeta.simStartSeconds);
     },
-    [simulationDate]
+    [commitSimSeconds]
   );
 
   const startExperience = useCallback(
@@ -564,63 +626,99 @@ export default function App() {
         preExperienceSnapshotRef.current = {
           scenarioId: activeScenarioId,
           params,
-          simSeconds,
+          simSeconds: simSecondsRef.current,
           wasPlaying: isPlaying,
           selectedAssetId,
           activeView,
         };
       }
       stopSpeech();
+      spokenCharBaseRef.current = 0;
+      spokenCharOffsetRef.current = 0;
       applyExperienceStep(mode, 0);
-      setExperience((prev) => ({
-        mode,
-        stepIndex: 0,
-        elapsedStepSec: 0,
-        isPlaying: true,
-        speed: prev?.speed ?? 1,
-        voiceEnabled: prev?.voiceEnabled ?? false,
-        cameraNonce: (prev?.cameraNonce ?? 0) + 1,
-      }));
+      setExperience((prev) => {
+        const nextNonce = (prev?.cameraNonce ?? 0) + 1;
+        return {
+          mode,
+          stepIndex: 0,
+          elapsedStepSec: 0,
+          cameraElapsedSec: 0,
+          isPlaying: true,
+          speed: prev?.speed ?? 1,
+          voiceEnabled: prev?.voiceEnabled ?? false,
+          cameraNonce: nextNonce,
+          cameraArrivedNonce: 0,
+          narrationFinished: false,
+        };
+      });
     },
-    [activeScenarioId, params, simSeconds, isPlaying, selectedAssetId, activeView, applyExperienceStep, stopSpeech]
+    [activeScenarioId, params, isPlaying, selectedAssetId, activeView, applyExperienceStep, stopSpeech]
   );
 
   const exitExperience = useCallback(() => {
     stopSpeech();
     setExperience(null);
+    setGuidedSubjectBounds(null);
+    setGuidedAnchorCallouts([]);
     const snap = preExperienceSnapshotRef.current;
     preExperienceSnapshotRef.current = null;
     if (snap) {
       setActiveScenarioId(snap.scenarioId);
       setParams(snap.params);
-      setSimSeconds(snap.simSeconds);
+      commitSimSeconds(snap.simSeconds);
       setSelectedAssetId(snap.selectedAssetId);
       setIsPlaying(snap.wasPlaying);
       setActiveView(snap.activeView);
     }
-  }, [stopSpeech]);
+  }, [stopSpeech, commitSimSeconds]);
 
   const jumpExperienceStep = useCallback(
     (nextIndex: number, keepPlaying?: boolean) => {
-      setExperience((prev) => {
-        if (!prev) return null;
-        const list = prev.mode === 'guided' ? GUIDED_SIMULATION_STEPS : CINEMATIC_OVERVIEW_STEPS;
-        const clamped = Math.max(0, Math.min(list.length - 1, nextIndex));
-        stopSpeech();
-        applyExperienceStep(prev.mode, clamped);
-        return {
-          ...prev,
-          stepIndex: clamped,
-          elapsedStepSec: 0,
-          isPlaying: keepPlaying ?? prev.isPlaying,
-          cameraNonce: prev.cameraNonce + 1,
-        };
-      });
+      const curr = experienceRef.current;
+      if (!curr) return;
+      const list = curr.mode === 'guided' ? GUIDED_SIMULATION_STEPS : CINEMATIC_OVERVIEW_STEPS;
+      const clamped = Math.max(0, Math.min(list.length - 1, nextIndex));
+      stopSpeech();
+      spokenCharBaseRef.current = 0;
+      spokenCharOffsetRef.current = 0;
+      applyExperienceStep(curr.mode, clamped);
+      setExperience((prev) =>
+        prev
+          ? {
+              ...prev,
+              stepIndex: clamped,
+              elapsedStepSec: 0,
+              cameraElapsedSec: 0,
+              isPlaying: keepPlaying ?? prev.isPlaying,
+              cameraNonce: prev.cameraNonce + 1,
+              cameraArrivedNonce: 0,
+              narrationFinished: false,
+            }
+          : null
+      );
     },
     [applyExperienceStep, stopSpeech]
   );
 
-  // Smooth step progression & real-time simulation clock interpolation inside active step
+  const handleGuidedCameraArrived = useCallback((arrivedNonce: number) => {
+    setExperience((prev) => {
+      if (!prev || prev.cameraNonce !== arrivedNonce || prev.cameraArrivedNonce === arrivedNonce) {
+        return prev;
+      }
+      return { ...prev, cameraArrivedNonce: arrivedNonce };
+    });
+  }, []);
+
+  const handleGuidedSubjectUpdate = useCallback(
+    (bounds: ProjectedSubjectBounds | null, callouts: GuidedAnchorCallout[]) => {
+      setGuidedSubjectBounds(bounds);
+      setGuidedAnchorCallouts(callouts);
+    },
+    []
+  );
+
+  // Synchronized Guided Section Timeline:
+  // Never advances before camera arrives, 3D animation finishes, reading dwell completes, AND voice narration (if enabled) finishes.
   useEffect(() => {
     if (!experience || !experience.isPlaying || !activeExperienceSteps || !activeExperienceStep) {
       return;
@@ -629,7 +727,8 @@ export default function App() {
     let lastTs = performance.now();
     let lastCommitTs = lastTs;
     let accumElapsed = experience.elapsedStepSec;
-    const duration = activeExperienceStep.durationSec;
+    let cameraElapsed = experience.cameraElapsedSec;
+    let advancedTriggered = false;
     let isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
 
     const onVisibilityChange = () => {
@@ -643,32 +742,80 @@ export default function App() {
     }
 
     const tick = (now: number) => {
+      const latestExp = experienceRef.current;
+      if (!latestExp || !latestExp.isPlaying || advancedTriggered) return;
+
       if (!isHidden) {
         const dt = Math.min(0.25, Math.max(0, (now - lastTs) / 1000));
         lastTs = now;
-        accumElapsed += dt * experience.speed;
+        cameraElapsed += dt;
 
-        if (accumElapsed >= duration) {
-          const isLast = experience.stepIndex >= activeExperienceSteps.length - 1;
+        let cameraArrived = latestExp.cameraArrivedNonce === latestExp.cameraNonce;
+        const cameraSafetyMaxSec = Math.max(1.5, 4.5 / Math.max(0.5, latestExp.speed));
+        if (!cameraArrived && cameraElapsed >= cameraSafetyMaxSec) {
+          cameraArrived = true;
+        }
+
+        // Elapsed demonstration clock advances during live playback
+        accumElapsed += dt;
+
+        const timing = evaluateGuidedStepState({
+          elapsedSec: accumElapsed,
+          cameraArrived,
+          cameraElapsedSec: cameraElapsed,
+          minReadSec: activeExperienceStep.minReadSec,
+          demonstrationDurationSec: activeExperienceStep.durationSec,
+          voiceEnabled: latestExp.voiceEnabled,
+          voiceSupported,
+          narrationFinished: latestExp.narrationFinished,
+          speed: latestExp.speed,
+        });
+
+        if (timing.readyToAdvance) {
+          advancedTriggered = true;
+          commitSimSeconds(activeExperienceStep.simEndSeconds);
+          const isLast = latestExp.stepIndex >= activeExperienceSteps.length - 1;
           if (isLast) {
-            setSimSeconds(activeExperienceStep.simEndSeconds);
             setExperience((prev) =>
-              prev ? { ...prev, elapsedStepSec: duration, isPlaying: false } : null
+              prev
+                ? {
+                    ...prev,
+                    elapsedStepSec: accumElapsed,
+                    cameraElapsedSec: cameraElapsed,
+                    cameraArrivedNonce: prev.cameraNonce,
+                    isPlaying: false,
+                  }
+                : null
             );
             return;
           }
-          jumpExperienceStep(experience.stepIndex + 1, true);
+          window.setTimeout(() => {
+            jumpExperienceStep(latestExp.stepIndex + 1, true);
+          }, 0);
           return;
         }
 
-        if (now - lastCommitTs >= 150) {
+        if (now - lastCommitTs >= 140) {
           lastCommitTs = now;
-          const frac = Math.max(0, Math.min(1, accumElapsed / duration));
+          const effectiveDemoSec = Math.max(
+            5,
+            activeExperienceStep.durationSec / Math.max(0.5, latestExp.speed)
+          );
+          const frac = Math.max(0, Math.min(1, accumElapsed / effectiveDemoSec));
           const interpSimSec =
             activeExperienceStep.simStartSeconds +
             (activeExperienceStep.simEndSeconds - activeExperienceStep.simStartSeconds) * frac;
-          setSimSeconds(interpSimSec);
-          setExperience((prev) => (prev ? { ...prev, elapsedStepSec: accumElapsed } : null));
+          commitSimSeconds(interpSimSec);
+          setExperience((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  elapsedStepSec: accumElapsed,
+                  cameraElapsedSec: cameraElapsed,
+                  cameraArrivedNonce: cameraArrived ? prev.cameraNonce : prev.cameraArrivedNonce,
+                }
+              : null
+          );
         }
       } else {
         lastTs = now;
@@ -688,28 +835,26 @@ export default function App() {
     experience?.mode,
     experience?.stepIndex,
     experience?.isPlaying,
-    experience?.speed,
     experience?.cameraNonce,
     activeExperienceSteps,
     activeExperienceStep,
+    voiceSupported,
     jumpExperienceStep,
+    commitSimSeconds,
   ]);
 
-  // Optional Web Speech API voice narration synced with step changes & play/pause
+  // Synchronized Web Speech Narration (step/play/voice trigger; speed changes resume from exact offset via dedicated handler)
   useEffect(() => {
     if (!voiceSupported) return;
     stopSpeech();
-    if (!experience || !experience.voiceEnabled || !experience.isPlaying || !activeExperienceStep) {
+    const curr = experienceRef.current;
+    if (!curr || !curr.voiceEnabled || !curr.isPlaying || !activeExperienceStep) {
       return;
     }
-    try {
-      const utter = new SpeechSynthesisUtterance(activeExperienceStep.narrationText);
-      utter.rate = Math.min(1.5, Math.max(0.75, experience.speed));
-      utter.pitch = 1.0;
-      window.speechSynthesis.speak(utter);
-    } catch {
-      // ignore synthesis failure; captions remain visible
-    }
+    const resumeAt = curr.elapsedStepSec > 0.3
+      ? spokenCharBaseRef.current + spokenCharOffsetRef.current
+      : 0;
+    speakGuidedNarration(activeExperienceStep.narrationText, resumeAt, curr.speed);
     return () => {
       stopSpeech();
     };
@@ -720,10 +865,56 @@ export default function App() {
     experience?.voiceEnabled,
     experience?.isPlaying,
     experience?.cameraNonce,
-    experience?.speed,
     activeExperienceStep,
+    speakGuidedNarration,
     stopSpeech,
   ]);
+
+  const handleChangeExperienceSpeed = useCallback(
+    (nextSpeed: GuidedPlaybackSpeed) => {
+      const curr = experienceRef.current;
+      if (!curr) return;
+      setExperience((prev) => (prev ? { ...prev, speed: nextSpeed } : null));
+      if (
+        voiceSupported &&
+        curr.voiceEnabled &&
+        curr.isPlaying &&
+        !curr.narrationFinished &&
+        activeExperienceStep
+      ) {
+        const resumeAt = spokenCharBaseRef.current + spokenCharOffsetRef.current;
+        speakGuidedNarration(activeExperienceStep.narrationText, resumeAt, nextSpeed);
+      }
+    },
+    [voiceSupported, activeExperienceStep, speakGuidedNarration]
+  );
+
+  const handleToggleExperiencePlay = useCallback(() => {
+    const curr = experienceRef.current;
+    if (!curr) return;
+    const list = curr.mode === 'guided' ? GUIDED_SIMULATION_STEPS : CINEMATIC_OVERVIEW_STEPS;
+    const stepMeta = list[curr.stepIndex] ?? list[0];
+    const isFinishedLast =
+      curr.stepIndex === list.length - 1 &&
+      !curr.isPlaying &&
+      evaluateGuidedStepState({
+        elapsedSec: curr.elapsedStepSec,
+        cameraArrived: curr.cameraArrivedNonce === curr.cameraNonce,
+        cameraElapsedSec: curr.cameraElapsedSec,
+        minReadSec: stepMeta.minReadSec,
+        demonstrationDurationSec: stepMeta.durationSec,
+        voiceEnabled: curr.voiceEnabled,
+        voiceSupported,
+        narrationFinished: curr.narrationFinished,
+        speed: curr.speed,
+      }).readyToAdvance;
+
+    if (isFinishedLast) {
+      jumpExperienceStep(0, true);
+      return;
+    }
+    setExperience((prev) => (prev ? { ...prev, isPlaying: !prev.isPlaying } : null));
+  }, [voiceSupported, jumpExperienceStep]);
 
   const dismissWelcome = useCallback((dontShowAgain: boolean) => {
     setWelcomeOpen(false);
@@ -735,6 +926,21 @@ export default function App() {
       // ignore storage errors
     }
   }, []);
+
+  const guidedTimingState = useMemo(() => {
+    if (!experience || !activeExperienceStep) return null;
+    return evaluateGuidedStepState({
+      elapsedSec: experience.elapsedStepSec,
+      cameraArrived: experience.cameraArrivedNonce === experience.cameraNonce,
+      cameraElapsedSec: experience.cameraElapsedSec,
+      minReadSec: activeExperienceStep.minReadSec,
+      demonstrationDurationSec: activeExperienceStep.durationSec,
+      voiceEnabled: experience.voiceEnabled,
+      voiceSupported,
+      narrationFinished: experience.narrationFinished,
+      speed: experience.speed,
+    });
+  }, [experience, activeExperienceStep, voiceSupported]);
 
   const guidedOverlayProps = useMemo(() => {
     if (!experience || !activeExperienceStep) return null;
@@ -749,6 +955,7 @@ export default function App() {
       showCommsNetwork: activeExperienceStep.showCommsNetwork,
       showMicrogridBoundary: activeExperienceStep.showMicrogridBoundary,
       isPlaying: experience.isPlaying,
+      speed: experience.speed,
     };
   }, [experience, activeExperienceStep]);
 
@@ -820,71 +1027,57 @@ export default function App() {
                 params.floodSeverityActive ||
                 (currentWeather.condition === 'thunderstorm' && currentWeather.rainfallMmPerHr >= 24)
               }
-              speedMult={speedMult}
+              speedMult={experience ? experience.speed : speedMult}
               isPlaying={isPlaying && activeView === 'twin_3d'}
               importedFeatures={importedGeoFeatures}
               showActualGisLayer={showActualGisLayer}
               focusRequest={inspectFocusRequest}
               guidedOverlay={guidedOverlayProps}
+              onGuidedCameraArrived={handleGuidedCameraArrived}
+              onGuidedSubjectUpdate={handleGuidedSubjectUpdate}
             />
           </div>
 
-          {experience && activeExperienceSteps && activeExperienceStep && activeView === 'twin_3d' && (
-            <GuidedSimulationOverlay
-              mode={experience.mode}
-              steps={activeExperienceSteps}
-              currentStepIndex={experience.stepIndex}
-              stepProgressPct={
-                activeExperienceStep.durationSec > 0
-                  ? (experience.elapsedStepSec / activeExperienceStep.durationSec) * 100
-                  : 0
-              }
-              isPlaying={experience.isPlaying}
-              speed={experience.speed}
-              voiceEnabled={experience.voiceEnabled}
-              voiceSupported={voiceSupported}
-              currentStepData={currentStep}
-              formattedTime={currentSolar.formattedTime}
-              pythonBackendConnected={backendStatus.connected}
-              onTogglePlay={() => {
-                setExperience((prev) => {
-                  if (!prev) return null;
-                  const list =
-                    prev.mode === 'guided' ? GUIDED_SIMULATION_STEPS : CINEMATIC_OVERVIEW_STEPS;
-                  const stepMeta = list[prev.stepIndex] ?? list[0];
-                  const isFinishedLast =
-                    prev.stepIndex === list.length - 1 &&
-                    prev.elapsedStepSec >= stepMeta.durationSec - 0.1;
-                  if (isFinishedLast) {
-                    applyExperienceStep(prev.mode, 0);
-                    return {
-                      ...prev,
-                      stepIndex: 0,
-                      elapsedStepSec: 0,
-                      isPlaying: true,
-                      cameraNonce: prev.cameraNonce + 1,
-                    };
-                  }
-                  return { ...prev, isPlaying: !prev.isPlaying };
-                });
-              }}
-              onPrevStep={() => jumpExperienceStep(experience.stepIndex - 1)}
-              onNextStep={() => jumpExperienceStep(experience.stepIndex + 1)}
-              onSelectStep={(idx) => jumpExperienceStep(idx)}
-              onReplayStep={() => jumpExperienceStep(experience.stepIndex, true)}
-              onRestartAll={() => jumpExperienceStep(0, true)}
-              onSkipIntro={() => jumpExperienceStep(1, true)}
-              onChangeSpeed={(sp) =>
-                setExperience((prev) => (prev ? { ...prev, speed: sp } : null))
-              }
-              onToggleVoice={() =>
-                setExperience((prev) =>
-                  prev ? { ...prev, voiceEnabled: !prev.voiceEnabled } : null
-                )
-              }
-              onExit={exitExperience}
-            />
-          )}
+          {experience &&
+            activeExperienceSteps &&
+            activeExperienceStep &&
+            guidedTimingState &&
+            activeView === 'twin_3d' && (
+              <GuidedSimulationOverlay
+                mode={experience.mode}
+                steps={activeExperienceSteps}
+                currentStepIndex={experience.stepIndex}
+                stepProgressPct={guidedTimingState.progressPct}
+                phase={guidedTimingState.phase}
+                readyToAdvance={guidedTimingState.readyToAdvance}
+                isPlaying={experience.isPlaying}
+                speed={experience.speed}
+                voiceEnabled={experience.voiceEnabled}
+                voiceSupported={voiceSupported}
+                currentStepData={currentStep}
+                formattedTime={currentSolar.formattedTime}
+                pythonBackendConnected={backendStatus.connected}
+                assets={ADAMA_ASSETS}
+                selectedAssetId={selectedAssetId}
+                onSelectAsset={setSelectedAssetId}
+                projectedSubjectBounds={guidedSubjectBounds}
+                anchorCallouts={guidedAnchorCallouts}
+                onTogglePlay={handleToggleExperiencePlay}
+                onPrevStep={() => jumpExperienceStep(experience.stepIndex - 1)}
+                onNextStep={() => jumpExperienceStep(experience.stepIndex + 1)}
+                onSelectStep={(idx) => jumpExperienceStep(idx)}
+                onReplayStep={() => jumpExperienceStep(experience.stepIndex, true)}
+                onRestartAll={() => jumpExperienceStep(0, true)}
+                onSkipIntro={() => jumpExperienceStep(1, true)}
+                onChangeSpeed={handleChangeExperienceSpeed}
+                onToggleVoice={() =>
+                  setExperience((prev) =>
+                    prev ? { ...prev, voiceEnabled: !prev.voiceEnabled } : null
+                  )
+                }
+                onExit={exitExperience}
+              />
+            )}
 
           {/* Interactive Collapsible Weather Control Panel */}
           {!experience && (
@@ -1018,7 +1211,7 @@ export default function App() {
           onChangeDate={handleChangeDate}
           simSeconds={simSeconds}
           totalHours={simulationResult.steps.length}
-          onSeekSeconds={(sec) => setSimSeconds(sec)}
+          onSeekSeconds={commitSimSeconds}
           onJumpToSolarMilestone={handleJumpToSolarMilestone}
           speedMult={speedMult}
           onChangeSpeed={setSpeedMult}

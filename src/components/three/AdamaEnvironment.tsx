@@ -25,6 +25,7 @@ import {
   GRAPHICS_QUALITY_PRESETS,
   GraphicsQualityConfig,
 } from '../../utils/graphicsQuality';
+import { getVisualSpeedMultiplier } from '../../utils/playbackTiming';
 import { GeometryPart, mergeStaticParts } from './sharedPrimitives';
 
 export { terrainHeightAt };
@@ -45,6 +46,7 @@ interface AdamaEnvironmentProps {
   streetLightsPowered: boolean;
   isPlaying: boolean;
   speedMult: number;
+  guidedActive?: boolean;
   undergroundView: boolean;
   showBuildings: boolean;
   showTerrain: boolean;
@@ -64,6 +66,7 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = React.memo(({
   streetLightsPowered,
   isPlaying,
   speedMult,
+  guidedActive = false,
   undergroundView,
   showBuildings,
   showTerrain,
@@ -525,26 +528,26 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = React.memo(({
 
   const vehicles = useMemo(
     () => [
-      // Divided Main Avenue (Z = 0)
-      { axis: 'x' as const, laneOffset: -2.4, roadCoord: 0, center: 0, span: 360, speed: 7.5, phase: 0, color: '#1D4ED8', length: 4.5 }, // Blue-white minibus taxi
-      { axis: 'x' as const, laneOffset: 2.4, roadCoord: 0, center: 0, span: 360, speed: -6.2, phase: 110, color: '#0284C7', length: 2.5 }, // Bajaj
-      { axis: 'x' as const, laneOffset: -2.4, roadCoord: 0, center: 0, span: 360, speed: 6.8, phase: 220, color: '#E2E8F0', length: 4.6 }, // White pickup
-      { axis: 'x' as const, laneOffset: 2.4, roadCoord: 0, center: 0, span: 360, speed: -5.8, phase: 280, color: '#1E40AF', length: 8.6 }, // City Bus EW
-      { axis: 'x' as const, laneOffset: -2.4, roadCoord: 0, center: 0, span: 360, speed: 7.1, phase: 135, color: '#CA8A04', length: 4.3 }, // Yellow-trim taxi
+      // Divided Main Avenue (Z = 0) — harmonized per-lane speeds & spacing prevent overtaking/clipping
+      { axis: 'x' as const, laneOffset: -2.4, roadCoord: 0, center: 0, span: 360, speed: 7.0, phase: 0, color: '#1D4ED8', length: 4.5 }, // Blue-white minibus taxi
+      { axis: 'x' as const, laneOffset: 2.4, roadCoord: 0, center: 0, span: 360, speed: -6.0, phase: 110, color: '#0284C7', length: 2.5 }, // Bajaj
+      { axis: 'x' as const, laneOffset: -2.4, roadCoord: 0, center: 0, span: 360, speed: 7.0, phase: 120, color: '#E2E8F0', length: 4.6 }, // White pickup
+      { axis: 'x' as const, laneOffset: 2.4, roadCoord: 0, center: 0, span: 360, speed: -6.0, phase: 290, color: '#1E40AF', length: 8.6 }, // City Bus EW
+      { axis: 'x' as const, laneOffset: -2.4, roadCoord: 0, center: 0, span: 360, speed: 7.0, phase: 240, color: '#CA8A04', length: 4.3 }, // Yellow-trim taxi
       // Main North-South Collector (X = 0)
       { axis: 'z' as const, laneOffset: -2.1, roadCoord: 0, center: 0, span: 290, speed: 6.0, phase: 24, color: '#1D4ED8', length: 4.3 },
       { axis: 'z' as const, laneOffset: 2.1, roadCoord: 0, center: 0, span: 290, speed: -5.5, phase: 150, color: '#0284C7', length: 2.5 },
-      { axis: 'z' as const, laneOffset: -2.1, roadCoord: 0, center: 0, span: 290, speed: 5.9, phase: 195, color: '#E2E8F0', length: 4.4 },
+      { axis: 'z' as const, laneOffset: -2.1, roadCoord: 0, center: 0, span: 290, speed: 6.0, phase: 170, color: '#E2E8F0', length: 4.4 },
       // North Ring Avenue (Z = -112)
-      { axis: 'x' as const, laneOffset: -1.9, roadCoord: -112, center: 18, span: 300, speed: 6.4, phase: 40, color: '#1D4ED8', length: 4.4 },
+      { axis: 'x' as const, laneOffset: -1.9, roadCoord: -112, center: 18, span: 300, speed: 6.0, phase: 40, color: '#1D4ED8', length: 4.4 },
       { axis: 'x' as const, laneOffset: 1.9, roadCoord: -112, center: 18, span: 300, speed: -5.8, phase: 180, color: '#475569', length: 4.1 },
-      { axis: 'x' as const, laneOffset: -1.9, roadCoord: -112, center: 18, span: 300, speed: 5.4, phase: 230, color: '#1D4ED8', length: 8.4 }, // North Ring City Bus
+      { axis: 'x' as const, laneOffset: -1.9, roadCoord: -112, center: 18, span: 300, speed: 6.0, phase: 195, color: '#1D4ED8', length: 8.4 }, // North Ring City Bus
       // South Divided Foreground Boulevard (Z = 104)
-      { axis: 'x' as const, laneOffset: -2.1, roadCoord: 104, center: 18, span: 310, speed: 6.1, phase: 18, color: '#1D4ED8', length: 8.8 }, // Foreground Blue-White City Bus
-      { axis: 'x' as const, laneOffset: 2.1, roadCoord: 104, center: 18, span: 310, speed: -5.4, phase: 95, color: '#CA8A04', length: 4.5 }, // Yellow-green Minibus
-      { axis: 'x' as const, laneOffset: -2.1, roadCoord: 104, center: 18, span: 310, speed: 6.6, phase: 165, color: '#E2E8F0', length: 4.3 }, // White Sedan/SUV
-      { axis: 'x' as const, laneOffset: 2.1, roadCoord: 104, center: 18, span: 310, speed: -5.2, phase: 210, color: '#0284C7', length: 2.5 }, // South Bajaj
-      { axis: 'x' as const, laneOffset: 2.1, roadCoord: 104, center: 18, span: 310, speed: -6.3, phase: 270, color: '#0F766E', length: 4.2 }, // Green Sedan
+      { axis: 'x' as const, laneOffset: -2.1, roadCoord: 104, center: 18, span: 310, speed: 6.3, phase: 18, color: '#1D4ED8', length: 8.8 }, // Foreground Blue-White City Bus
+      { axis: 'x' as const, laneOffset: 2.1, roadCoord: 104, center: 18, span: 310, speed: -5.6, phase: 85, color: '#CA8A04', length: 4.5 }, // Yellow-green Minibus
+      { axis: 'x' as const, laneOffset: -2.1, roadCoord: 104, center: 18, span: 310, speed: 6.3, phase: 175, color: '#E2E8F0', length: 4.3 }, // White Sedan/SUV
+      { axis: 'x' as const, laneOffset: 2.1, roadCoord: 104, center: 18, span: 310, speed: -5.6, phase: 190, color: '#0284C7', length: 2.5 }, // South Bajaj
+      { axis: 'x' as const, laneOffset: 2.1, roadCoord: 104, center: 18, span: 310, speed: -5.6, phase: 290, color: '#0F766E', length: 4.2 }, // Green Sedan
       // West & East District Collectors & Community Streets
       { axis: 'z' as const, laneOffset: -1.8, roadCoord: -146, center: 0, span: 260, speed: 5.4, phase: 55, color: '#B45309', length: 4.0 },
       { axis: 'z' as const, laneOffset: 1.8, roadCoord: -146, center: 0, span: 260, speed: -5.1, phase: 185, color: '#E2E8F0', length: 4.4 },
@@ -724,10 +727,11 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = React.memo(({
   const windThrottleRef = useRef(0);
 
   useFrame((_, delta) => {
-    const dt = Math.min(delta, 0.05);
+    const dt = Math.min(delta, 0.12);
     if (!isPlaying) return;
 
-    animTimeRef.current += dt * Math.min(speedMult, 2.5);
+    const visualMult = getVisualSpeedMultiplier(speedMult, guidedActive);
+    animTimeRef.current += dt * visualMult;
     updateActors(animTimeRef.current);
 
     if (qualityConfig.enableDynamicWindSway && windSpeedMs > 1.5) {
@@ -735,7 +739,7 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = React.memo(({
       if (windThrottleRef.current >= 0.05) {
         const stepDt = windThrottleRef.current;
         windThrottleRef.current = 0;
-        windTimeRef.current += stepDt * Math.min(2.2, 0.8 + speedMult * 0.05);
+        windTimeRef.current += stepDt * visualMult;
         updateWindVegetation(windTimeRef.current);
       }
     }

@@ -10,6 +10,7 @@ import {
   SUBSTATION_INCOMING_GANTRY_WORLD,
   generateCatenaryPoints,
 } from '../../engine/spatialLayout';
+import { getVisualSpeedMultiplier } from '../../utils/playbackTiming';
 import { getCachedBasicMaterial } from './proceduralMaterials';
 import { UNIT_SPHERE_8_GEO } from './sharedPrimitives';
 
@@ -95,7 +96,9 @@ export const CommunicationNetworkOverlay: React.FC<{
   visible: boolean;
   floodActive: boolean;
   isPlaying: boolean;
-}> = React.memo(({ assets, visible, floodActive, isPlaying }) => {
+  speedMult?: number;
+  guidedActive?: boolean;
+}> = React.memo(({ assets, visible, floodActive, isPlaying, speedMult = 1, guidedActive = false }) => {
   const hubPos: [number, number, number] = [-19.8, 7.65, -23.2];
   const packetMeshRef = useRef<THREE.InstancedMesh>(null);
   const phaseRef = useRef(0);
@@ -143,7 +146,9 @@ export const CommunicationNetworkOverlay: React.FC<{
 
   useFrame((_, delta) => {
     if (!visible || !isPlaying || !packetMeshRef.current || links.length === 0) return;
-    phaseRef.current = (phaseRef.current + Math.min(delta, 0.05) * 0.45) % 1;
+    const dt = Math.min(delta, 0.12);
+    const rate = getVisualSpeedMultiplier(speedMult, guidedActive);
+    phaseRef.current = (phaseRef.current + dt * 0.45 * rate) % 1;
     updatePacketMatrices(phaseRef.current);
   });
 
@@ -178,10 +183,11 @@ const MAX_POOLED_PARTICLES = 240;
 export const EnergyFlowParticles: React.FC<{
   step: HourlySimulationStep;
   speedMult: number;
+  guidedActive?: boolean;
   floodActive: boolean;
   isPlaying?: boolean;
   particlesPerTrack?: number;
-}> = React.memo(({ step, speedMult, floodActive, isPlaying = true, particlesPerTrack = 4 }) => {
+}> = React.memo(({ step, speedMult, guidedActive = false, floodActive, isPlaying = true, particlesPerTrack = 4 }) => {
   const isPowered = (id: string): boolean => {
     const found = step.allocations.find((a) => a.assetId === id);
     return found ? found.allocatedKw > 0.2 : false;
@@ -324,12 +330,13 @@ export const EnergyFlowParticles: React.FC<{
     if (!mesh) return;
     let instanceIdx = 0;
 
+    const visualRate = getVisualSpeedMultiplier(speedMult, guidedActive);
     for (let pIdx = 0; pIdx < paths.length && instanceIdx < MAX_POOLED_PARTICLES; pIdx++) {
       const path = paths[pIdx];
       if (advance) {
         const kwSpeed = 0.16 + Math.min(0.85, path.powerKw / 190) * 0.45;
         phasesRef.current[pIdx] =
-          (phasesRef.current[pIdx] + dt * kwSpeed * Math.min(speedMult, 3)) % 1;
+          (phasesRef.current[pIdx] + dt * kwSpeed * visualRate) % 1;
       }
       const scale = (0.24 + Math.min(0.2, path.powerKw / 480)) * 0.72;
       _color.set(path.color);
@@ -359,7 +366,7 @@ export const EnergyFlowParticles: React.FC<{
 
   useFrame((_, delta) => {
     if (!isPlaying || paths.length === 0) return;
-    updatePooledParticles(Math.min(delta, 0.05), true);
+    updatePooledParticles(Math.min(delta, 0.12), true);
   });
 
   if (paths.length === 0) return null;

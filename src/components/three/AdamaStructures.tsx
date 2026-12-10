@@ -59,6 +59,7 @@ export interface Asset3DModelProps {
   lightDimFactor?: number;
   isPlaying: boolean;
   speedMult: number;
+  guidedActive?: boolean;
   onSelect: (id: string) => void;
   onHover: (id: string | null) => void;
 }
@@ -152,6 +153,7 @@ const Asset3DModelInner: React.FC<Asset3DModelProps> = ({
   lightDimFactor,
   isPlaying,
   speedMult,
+  guidedActive = false,
   onSelect,
   onHover,
 }) => {
@@ -325,6 +327,7 @@ const Asset3DModelInner: React.FC<Asset3DModelProps> = ({
             step={step}
             isPlaying={isPlaying}
             speedMult={speedMult}
+            guidedActive={guidedActive}
           />
         );
       case 'bess':
@@ -344,6 +347,8 @@ const Asset3DModelInner: React.FC<Asset3DModelProps> = ({
             statusColor={sensorStatusColor}
             windSpeedMs={step.windSpeedMs}
             isPlaying={isPlaying}
+            speedMult={speedMult}
+            guidedActive={guidedActive}
           />
         );
       case 'building':
@@ -440,13 +445,24 @@ const Asset3DModelInner: React.FC<Asset3DModelProps> = ({
             scale={[ringRadius, ringRadius, 1]}
           />
           {guidedHighlight && guidedOuterRingMat && (
-            <mesh
-              geometry={UNIT_RING_32_GEO}
-              material={guidedOuterRingMat}
-              rotation={[-Math.PI / 2, 0, 0]}
-              position={[0, 0.08, 0]}
-              scale={[ringRadius * 1.18, ringRadius * 1.18, 1]}
-            />
+            <>
+              <mesh
+                geometry={UNIT_RING_32_GEO}
+                material={guidedOuterRingMat}
+                rotation={[-Math.PI / 2, 0, 0]}
+                position={[0, 0.08, 0]}
+                scale={[ringRadius * 1.18, ringRadius * 1.18, 1]}
+              />
+              {selected && (
+                <mesh
+                  geometry={UNIT_RING_32_GEO}
+                  material={guidedOuterRingMat}
+                  rotation={[-Math.PI / 2, 0, 0]}
+                  position={[0, Math.max(2.6, asset.footprint[1] + 0.55), 0]}
+                  scale={[Math.min(4.2, ringRadius * 0.45), Math.min(4.2, ringRadius * 0.45), 1]}
+                />
+              )}
+            </>
           )}
         </>
       )}

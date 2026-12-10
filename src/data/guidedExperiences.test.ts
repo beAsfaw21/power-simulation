@@ -19,6 +19,14 @@ test('guided simulation has 8 sequential steps with valid assets and finite simu
     list.forEach((stepMeta, idx) => {
       assert.equal(stepMeta.stepNumber, idx + 1);
       assert.ok(stepMeta.durationSec >= 10);
+      assert.ok(stepMeta.minReadSec >= 8);
+      assert.ok(stepMeta.whatYouAreSeeing.trim().length > 20);
+      assert.ok(stepMeta.howItWorks.trim().length > 20);
+      assert.ok(stepMeta.whyItMatters.trim().length > 15);
+      assert.ok(stepMeta.whatHappensNext.trim().length > 15);
+      assert.ok(stepMeta.keyTerms.length >= 1);
+      const narrationWords = stepMeta.narrationText.trim().split(/\s+/).length;
+      assert.ok(narrationWords >= 22 && narrationWords <= 60, `Step ${stepMeta.id} narration words=${narrationWords}`);
       assert.ok(VALID_IDS.has(stepMeta.selectedAssetId), `Unknown asset ${stepMeta.selectedAssetId}`);
       for (const hid of stepMeta.highlightedAssetIds) {
         assert.ok(VALID_IDS.has(hid), `Unknown highlighted asset ${hid}`);
