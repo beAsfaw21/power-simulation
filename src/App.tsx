@@ -38,11 +38,32 @@ import { ResearchAnalyticsView } from './components/views/ResearchAnalyticsView'
 import { CommunityRooftopSolarView } from './components/views/CommunityRooftopSolarView';
 import { TeamProgressView } from './components/views/TeamProgressView';
 import { ScientificRegisterView } from './components/views/ScientificRegisterView';
+import { WelcomeIntroModal } from './components/WelcomeIntroModal';
+import {
+  GuidedPlaybackSpeed,
+  GuidedSimulationOverlay,
+} from './components/GuidedSimulationOverlay';
+import {
+  CINEMATIC_OVERVIEW_STEPS,
+  ExperienceMode,
+  GUIDED_SIMULATION_STEPS,
+} from './data/guidedExperiences';
 import { exportSimulationCsv } from './utils/exportUtils';
 
 const TEAM_STORAGE_KEY = 'adama_microgrid_team_tasks_v1';
 const BACKEND_URL_STORAGE_KEY = 'adama_python_backend_url_v1';
+const WELCOME_DISMISSED_STORAGE_KEY = 'resilientgrid_welcome_dismissed_v1';
 const DEFAULT_LOCAL_PYTHON_URL = 'http://localhost:8000';
+
+interface ExperienceSessionState {
+  mode: ExperienceMode;
+  stepIndex: number;
+  elapsedStepSec: number;
+  isPlaying: boolean;
+  speed: GuidedPlaybackSpeed;
+  voiceEnabled: boolean;
+  cameraNonce: number;
+}
 
 export default function App() {
   const [activeView, setActiveView] = useState<AppView>('twin_3d');
@@ -98,6 +119,28 @@ export default function App() {
     }
     return INITIAL_RESEARCH_TASKS;
   });
+
+  // First-Time Visitor Welcome Modal & Guided / Overview Experience State
+  const [welcomeOpen, setWelcomeOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(WELCOME_DISMISSED_STORAGE_KEY) !== 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [experience, setExperience] = useState<ExperienceSessionState | null>(null);
+  const preExperienceSnapshotRef = useRef<{
+    scenarioId: ScenarioId;
+    params: SimulationParams;
+    simSeconds: number;
+    wasPlaying: boolean;
+    selectedAssetId: string;
+    activeView: AppView;
+  } | null>(null);
+  const voiceSupported =
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    typeof SpeechSynthesisUtterance !== 'undefined';
 
   // Sync team tasks to localStorage
   useEffect(() => {
@@ -455,6 +498,223 @@ export default function App() {
     });
   };
 
+  // --- Guided Simulation & Cinematic Project Overview Orchestration ---
+  const activeExperienceSteps = useMemo(() => {
+    if (!experience) return null;
+    return experience.mode === 'guided' ? GUIDED_SIMULATION_STEPS : CINEMATIC_OVERVIEW_STEPS;
+  }, [experience]);
+
+  const activeExperienceStep = useMemo(() => {
+    if (!activeExperienceSteps || !experience) return null;
+    return activeExperienceSteps[experience.stepIndex] ?? activeExperienceSteps[0];
+  }, [activeExperienceSteps, experience]);
+
+  const stopSpeech = useCallback(() => {
+    if (!voiceSupported) return;
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore speech errors
+    }
+  }, [voiceSupported]);
+
+  const applyExperienceStep = useCallback(
+    (mode: ExperienceMode, stepIndex: number) => {
+      const list = mode === 'guided' ? GUIDED_SIMULATION_STEPS : CINEMATIC_OVERVIEW_STEPS;
+      const stepMeta = list[stepIndex] ?? list[0];
+      setActiveView('twin_3d');
+      setIsPlaying(false);
+      setWeatherPanelOpen(false);
+      setMobileNavOpen(false);
+      setMobileInspectorOpen(false);
+      setActiveScenarioId(stepMeta.scenarioId);
+      setParams({
+        ...DEFAULT_SIMULATION_PARAMS,
+        ...stepMeta.simParamsPatch,
+        simulationDate,
+      });
+      setSelectedAssetId(stepMeta.selectedAssetId);
+      setSimSeconds(stepMeta.simStartSeconds);
+    },
+    [simulationDate]
+  );
+
+  const startExperience = useCallback(
+    (mode: ExperienceMode) => {
+      if (!preExperienceSnapshotRef.current) {
+        preExperienceSnapshotRef.current = {
+          scenarioId: activeScenarioId,
+          params,
+          simSeconds,
+          wasPlaying: isPlaying,
+          selectedAssetId,
+          activeView,
+        };
+      }
+      stopSpeech();
+      applyExperienceStep(mode, 0);
+      setExperience((prev) => ({
+        mode,
+        stepIndex: 0,
+        elapsedStepSec: 0,
+        isPlaying: true,
+        speed: prev?.speed ?? 1,
+        voiceEnabled: prev?.voiceEnabled ?? false,
+        cameraNonce: (prev?.cameraNonce ?? 0) + 1,
+      }));
+    },
+    [activeScenarioId, params, simSeconds, isPlaying, selectedAssetId, activeView, applyExperienceStep, stopSpeech]
+  );
+
+  const exitExperience = useCallback(() => {
+    stopSpeech();
+    setExperience(null);
+    const snap = preExperienceSnapshotRef.current;
+    preExperienceSnapshotRef.current = null;
+    if (snap) {
+      setActiveScenarioId(snap.scenarioId);
+      setParams(snap.params);
+      setSimSeconds(snap.simSeconds);
+      setSelectedAssetId(snap.selectedAssetId);
+      setIsPlaying(snap.wasPlaying);
+      setActiveView(snap.activeView);
+    }
+  }, [stopSpeech]);
+
+  const jumpExperienceStep = useCallback(
+    (nextIndex: number, keepPlaying?: boolean) => {
+      setExperience((prev) => {
+        if (!prev) return null;
+        const list = prev.mode === 'guided' ? GUIDED_SIMULATION_STEPS : CINEMATIC_OVERVIEW_STEPS;
+        const clamped = Math.max(0, Math.min(list.length - 1, nextIndex));
+        stopSpeech();
+        applyExperienceStep(prev.mode, clamped);
+        return {
+          ...prev,
+          stepIndex: clamped,
+          elapsedStepSec: 0,
+          isPlaying: keepPlaying ?? prev.isPlaying,
+          cameraNonce: prev.cameraNonce + 1,
+        };
+      });
+    },
+    [applyExperienceStep, stopSpeech]
+  );
+
+  // Smooth step progression & real-time simulation clock interpolation inside active step
+  useEffect(() => {
+    if (!experience || !experience.isPlaying || !activeExperienceSteps || !activeExperienceStep) {
+      return;
+    }
+    let rafId = 0;
+    let lastTs = performance.now();
+    let lastCommitTs = lastTs;
+    let accumElapsed = experience.elapsedStepSec;
+    const duration = activeExperienceStep.durationSec;
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.25, Math.max(0, (now - lastTs) / 1000));
+      lastTs = now;
+      accumElapsed += dt * experience.speed;
+
+      if (accumElapsed >= duration) {
+        const isLast = experience.stepIndex >= activeExperienceSteps.length - 1;
+        if (isLast) {
+          setSimSeconds(activeExperienceStep.simEndSeconds);
+          setExperience((prev) =>
+            prev ? { ...prev, elapsedStepSec: duration, isPlaying: false } : null
+          );
+          return;
+        }
+        jumpExperienceStep(experience.stepIndex + 1, true);
+        return;
+      }
+
+      if (now - lastCommitTs >= 60) {
+        lastCommitTs = now;
+        const frac = Math.max(0, Math.min(1, accumElapsed / duration));
+        const interpSimSec =
+          activeExperienceStep.simStartSeconds +
+          (activeExperienceStep.simEndSeconds - activeExperienceStep.simStartSeconds) * frac;
+        setSimSeconds(interpSimSec);
+        setExperience((prev) => (prev ? { ...prev, elapsedStepSec: accumElapsed } : null));
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [
+    experience?.mode,
+    experience?.stepIndex,
+    experience?.isPlaying,
+    experience?.speed,
+    experience?.cameraNonce,
+    activeExperienceSteps,
+    activeExperienceStep,
+    jumpExperienceStep,
+  ]);
+
+  // Optional Web Speech API voice narration synced with step changes & play/pause
+  useEffect(() => {
+    if (!voiceSupported) return;
+    stopSpeech();
+    if (!experience || !experience.voiceEnabled || !experience.isPlaying || !activeExperienceStep) {
+      return;
+    }
+    try {
+      const utter = new SpeechSynthesisUtterance(activeExperienceStep.narrationText);
+      utter.rate = Math.min(1.5, Math.max(0.75, experience.speed));
+      utter.pitch = 1.0;
+      window.speechSynthesis.speak(utter);
+    } catch {
+      // ignore synthesis failure; captions remain visible
+    }
+    return () => {
+      stopSpeech();
+    };
+  }, [
+    voiceSupported,
+    experience?.mode,
+    experience?.stepIndex,
+    experience?.voiceEnabled,
+    experience?.isPlaying,
+    experience?.cameraNonce,
+    experience?.speed,
+    activeExperienceStep,
+    stopSpeech,
+  ]);
+
+  const dismissWelcome = useCallback((dontShowAgain: boolean) => {
+    setWelcomeOpen(false);
+    try {
+      if (dontShowAgain) {
+        localStorage.setItem(WELCOME_DISMISSED_STORAGE_KEY, 'true');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const guidedOverlayProps = useMemo(() => {
+    if (!experience || !activeExperienceStep) return null;
+    return {
+      active: true,
+      cameraPos: activeExperienceStep.cameraPos,
+      cameraTarget: activeExperienceStep.cameraTarget,
+      nonce: experience.cameraNonce,
+      highlightedAssetIds: activeExperienceStep.highlightedAssetIds,
+      showFlows: activeExperienceStep.showFlows,
+      showLabels: activeExperienceStep.showLabels,
+      showCommsNetwork: activeExperienceStep.showCommsNetwork,
+      showMicrogridBoundary: activeExperienceStep.showMicrogridBoundary,
+      isPlaying: experience.isPlaying,
+    };
+  }, [experience, activeExperienceStep]);
+
   return (
     <div
       className="h-screen w-screen flex flex-col bg-[#07090E] text-slate-100 overflow-hidden"
@@ -474,7 +734,10 @@ export default function App() {
         engineLabel={simulationResult.engineLabel}
         backendStatus={backendStatus}
         backendSimLoading={backendSimLoading}
-        onOpenBackendConfig={() => setActiveView('scientific_register')}
+        onOpenBackendConfig={() => {
+          if (experience) exitExperience();
+          setActiveView('scientific_register');
+        }}
         onExportCsv={() =>
           exportSimulationCsv(simulationResult, {
             simulationDate,
@@ -485,15 +748,23 @@ export default function App() {
         }
         onToggleMobileNav={() => setMobileNavOpen((v) => !v)}
         onToggleMobileInspector={() => setMobileInspectorOpen((v) => !v)}
+        guidedActive={Boolean(experience)}
+        onStartGuided={() => startExperience('guided')}
+        onStartOverview={() => startExperience('overview')}
+        onOpenWelcome={() => setWelcomeOpen(true)}
       />
 
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        <LeftSidebar
-          activeView={activeView}
-          onSelectView={setActiveView}
-          mobileOpen={mobileNavOpen}
-          onCloseMobile={() => setMobileNavOpen(false)}
-        />
+        {!experience && (
+          <LeftSidebar
+            activeView={activeView}
+            onSelectView={setActiveView}
+            mobileOpen={mobileNavOpen}
+            onCloseMobile={() => setMobileNavOpen(false)}
+            onStartGuided={() => startExperience('guided')}
+            onStartOverview={() => startExperience('overview')}
+          />
+        )}
 
         <main className="flex-1 min-w-0 min-h-0 relative overflow-hidden">
           <div className={activeView === 'twin_3d' ? 'w-full h-full' : 'hidden'}>
@@ -517,21 +788,81 @@ export default function App() {
               importedFeatures={importedGeoFeatures}
               showActualGisLayer={showActualGisLayer}
               focusRequest={inspectFocusRequest}
+              guidedOverlay={guidedOverlayProps}
             />
           </div>
 
+          {experience && activeExperienceSteps && activeExperienceStep && activeView === 'twin_3d' && (
+            <GuidedSimulationOverlay
+              mode={experience.mode}
+              steps={activeExperienceSteps}
+              currentStepIndex={experience.stepIndex}
+              stepProgressPct={
+                activeExperienceStep.durationSec > 0
+                  ? (experience.elapsedStepSec / activeExperienceStep.durationSec) * 100
+                  : 0
+              }
+              isPlaying={experience.isPlaying}
+              speed={experience.speed}
+              voiceEnabled={experience.voiceEnabled}
+              voiceSupported={voiceSupported}
+              currentStepData={currentStep}
+              formattedTime={currentSolar.formattedTime}
+              pythonBackendConnected={backendStatus.connected}
+              onTogglePlay={() => {
+                setExperience((prev) => {
+                  if (!prev) return null;
+                  const list =
+                    prev.mode === 'guided' ? GUIDED_SIMULATION_STEPS : CINEMATIC_OVERVIEW_STEPS;
+                  const stepMeta = list[prev.stepIndex] ?? list[0];
+                  const isFinishedLast =
+                    prev.stepIndex === list.length - 1 &&
+                    prev.elapsedStepSec >= stepMeta.durationSec - 0.1;
+                  if (isFinishedLast) {
+                    applyExperienceStep(prev.mode, 0);
+                    return {
+                      ...prev,
+                      stepIndex: 0,
+                      elapsedStepSec: 0,
+                      isPlaying: true,
+                      cameraNonce: prev.cameraNonce + 1,
+                    };
+                  }
+                  return { ...prev, isPlaying: !prev.isPlaying };
+                });
+              }}
+              onPrevStep={() => jumpExperienceStep(experience.stepIndex - 1)}
+              onNextStep={() => jumpExperienceStep(experience.stepIndex + 1)}
+              onSelectStep={(idx) => jumpExperienceStep(idx)}
+              onReplayStep={() => jumpExperienceStep(experience.stepIndex, true)}
+              onRestartAll={() => jumpExperienceStep(0, true)}
+              onSkipIntro={() => jumpExperienceStep(1, true)}
+              onChangeSpeed={(sp) =>
+                setExperience((prev) => (prev ? { ...prev, speed: sp } : null))
+              }
+              onToggleVoice={() =>
+                setExperience((prev) =>
+                  prev ? { ...prev, voiceEnabled: !prev.voiceEnabled } : null
+                )
+              }
+              onExit={exitExperience}
+            />
+          )}
+
           {/* Interactive Collapsible Weather Control Panel */}
-          <WeatherControlPanel
-            open={weatherPanelOpen}
-            onClose={() => setWeatherPanelOpen(false)}
-            weather={currentWeather}
-            solar={currentSolar}
-            params={params}
-            onUpdateParams={handleUpdateParams}
-            liveWeather={liveWeather}
-            liveWeatherLoading={liveWeatherLoading}
-            onRefreshLiveWeather={refreshLiveWeather}
-          />
+          {!experience && (
+            <WeatherControlPanel
+              open={weatherPanelOpen}
+              onClose={() => setWeatherPanelOpen(false)}
+              weather={currentWeather}
+              solar={currentSolar}
+              params={params}
+              onUpdateParams={handleUpdateParams}
+              liveWeather={liveWeather}
+              liveWeatherLoading={liveWeatherLoading}
+              onRefreshLiveWeather={refreshLiveWeather}
+            />
+          )}
 
           {activeView === 'gis_map' && (
             <GisMapView
@@ -625,39 +956,58 @@ export default function App() {
           )}
         </main>
 
-        <RightInspectorPanel
-          assets={ADAMA_ASSETS}
-          selectedAssetId={selectedAssetId}
-          onSelectAsset={setSelectedAssetId}
-          params={params}
-          onUpdateParams={handleUpdateParams}
-          currentStep={currentStep}
-          allSteps={simulationResult.steps}
-          mobileOpen={mobileInspectorOpen}
-          onCloseMobile={() => setMobileInspectorOpen(false)}
-        />
+        {!experience && (
+          <RightInspectorPanel
+            assets={ADAMA_ASSETS}
+            selectedAssetId={selectedAssetId}
+            onSelectAsset={setSelectedAssetId}
+            params={params}
+            onUpdateParams={handleUpdateParams}
+            currentStep={currentStep}
+            allSteps={simulationResult.steps}
+            mobileOpen={mobileInspectorOpen}
+            onCloseMobile={() => setMobileInspectorOpen(false)}
+          />
+        )}
       </div>
 
-      <BottomSimulationDock
-        isPlaying={isPlaying}
-        onTogglePlay={() => setIsPlaying((v) => !v)}
-        onReset={handleReset}
-        onRestartDay={handleRestartDay}
-        simulationDate={effectiveDateIso}
-        onChangeDate={handleChangeDate}
-        simSeconds={simSeconds}
-        totalHours={simulationResult.steps.length}
-        onSeekSeconds={(sec) => setSimSeconds(sec)}
-        onJumpToSolarMilestone={handleJumpToSolarMilestone}
-        speedMult={speedMult}
-        onChangeSpeed={setSpeedMult}
-        solar={currentSolar}
-        weather={currentWeather}
-        weatherPanelOpen={weatherPanelOpen}
-        onToggleWeatherPanel={() => setWeatherPanelOpen((v) => !v)}
-        params={params}
-        onRunHorizon={handleRunHorizon}
-        currentStep={currentStep}
+      {!experience && (
+        <BottomSimulationDock
+          isPlaying={isPlaying}
+          onTogglePlay={() => setIsPlaying((v) => !v)}
+          onReset={handleReset}
+          onRestartDay={handleRestartDay}
+          simulationDate={effectiveDateIso}
+          onChangeDate={handleChangeDate}
+          simSeconds={simSeconds}
+          totalHours={simulationResult.steps.length}
+          onSeekSeconds={(sec) => setSimSeconds(sec)}
+          onJumpToSolarMilestone={handleJumpToSolarMilestone}
+          speedMult={speedMult}
+          onChangeSpeed={setSpeedMult}
+          solar={currentSolar}
+          weather={currentWeather}
+          weatherPanelOpen={weatherPanelOpen}
+          onToggleWeatherPanel={() => setWeatherPanelOpen((v) => !v)}
+          params={params}
+          onRunHorizon={handleRunHorizon}
+          currentStep={currentStep}
+        />
+      )}
+
+      <WelcomeIntroModal
+        open={welcomeOpen}
+        onExploreFree={(dontShowAgain) => {
+          dismissWelcome(dontShowAgain);
+        }}
+        onStartGuided={(dontShowAgain) => {
+          dismissWelcome(dontShowAgain);
+          startExperience('guided');
+        }}
+        onStartOverview={(dontShowAgain) => {
+          dismissWelcome(dontShowAgain);
+          startExperience('overview');
+        }}
       />
     </div>
   );

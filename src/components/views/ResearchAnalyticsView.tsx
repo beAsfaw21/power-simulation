@@ -92,10 +92,10 @@ export const ResearchAnalyticsView: React.FC<ResearchAnalyticsViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
         <div>
           <h2 className="text-lg font-semibold text-slate-100">
-            Research Analytical Dashboard (SCN-{result.scenarioId})
+            Impact &amp; Research Dashboard (SCN-{result.scenarioId} · Simulated Prototype)
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Technical, economic, disaster resilience, and social equity metrics with plain-language scientific interpretations.
+            Simulated technical, illustrative cost, resilience, and fairness metrics with plain-language explanations. Cost and outage values reflect model assumptions under ongoing validation.
           </p>
         </div>
 

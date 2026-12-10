@@ -9,6 +9,8 @@ import {
   BarChart3,
   Users,
   FileCheck2,
+  Play,
+  Film,
 } from 'lucide-react';
 import { AppView } from '../types/microgrid';
 
@@ -17,18 +19,20 @@ interface LeftSidebarProps {
   onSelectView: (view: AppView) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  onStartGuided?: () => void;
+  onStartOverview?: () => void;
 }
 
 const NAV_ITEMS: { id: AppView; label: string; sub: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'twin_3d', label: '3D Neighborhood', sub: 'Interactive digital twin', icon: Box },
-  { id: 'rooftop_solar', label: 'Rooftop Solar', sub: 'Distributed PV & prosumers', icon: Sun },
-  { id: 'gis_map', label: 'GIS & GeoJSON', sub: 'Spatial layers & QGIS import', icon: MapIcon },
-  { id: 'network', label: 'Electrical Network', sub: 'Buses, losses & EMS dispatch', icon: Network },
-  { id: 'scenarios', label: 'Disaster Scenarios', sub: 'Scenarios A–I resilience', icon: AlertTriangle },
-  { id: 'ai_optimization', label: 'AI & Optimization', sub: 'Forecast & strategy bench', icon: BrainCircuit },
-  { id: 'analytics', label: 'Research Dashboard', sub: 'Tech, economic & equity', icon: BarChart3 },
-  { id: 'team_progress', label: 'Team Progress', sub: '3-member research tracker', icon: Users },
-  { id: 'scientific_register', label: 'Scientific Register', sub: 'Assumptions & exports', icon: FileCheck2 },
+  { id: 'twin_3d', label: '3D Neighborhood', sub: 'Interactive community grid', icon: Box },
+  { id: 'rooftop_solar', label: 'Rooftop Solar', sub: 'Building panels & sharing', icon: Sun },
+  { id: 'gis_map', label: 'GIS & Spatial Map', sub: 'District layout & GeoJSON', icon: MapIcon },
+  { id: 'network', label: 'Power Network', sub: 'Feeders, buses & dispatch', icon: Network },
+  { id: 'scenarios', label: 'Disaster Scenarios', sub: 'Outage & storm stress tests', icon: AlertTriangle },
+  { id: 'ai_optimization', label: 'AI & Dispatch (Demo)', sub: 'Proposed smart strategies', icon: BrainCircuit },
+  { id: 'analytics', label: 'Impact Dashboard', sub: 'Energy, cost & fairness', icon: BarChart3 },
+  { id: 'team_progress', label: 'Research Progress', sub: 'Milestones & tasks', icon: Users },
+  { id: 'scientific_register', label: 'Assumptions & Models', sub: 'Transparency & exports', icon: FileCheck2 },
 ];
 
 export const LeftSidebar: React.FC<LeftSidebarProps> = ({
@@ -36,6 +40,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onSelectView,
   mobileOpen,
   onCloseMobile,
+  onStartGuided,
+  onStartOverview,
 }) => {
   const handleSelect = (view: AppView) => {
     onSelectView(view);
@@ -56,9 +62,41 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
-        <div className="px-4 py-3 border-b border-slate-800">
-          <p className="text-xs font-medium text-slate-400">Research Modules</p>
-          <p className="text-[11px] text-slate-500 mt-0.5">Adama Urban Microgrid Study</p>
+        <div className="px-4 py-3 border-b border-slate-800 space-y-2">
+          <div>
+            <p className="text-xs font-medium text-slate-300">Explore Modules</p>
+            <p className="text-[11px] text-slate-500 mt-0.5">Adama Microgrid Study</p>
+          </div>
+          {(onStartGuided || onStartOverview) && (
+            <div className="space-y-1.5 pt-0.5">
+              {onStartGuided && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCloseMobile();
+                    onStartGuided();
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
+                >
+                  <Play className="w-3 h-3 text-cyan-300 fill-cyan-300 shrink-0" />
+                  <span className="truncate">Watch Guided Simulation</span>
+                </button>
+              )}
+              {onStartOverview && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCloseMobile();
+                    onStartOverview();
+                  }}
+                  className="w-full px-2.5 py-1 rounded bg-[#07090E] hover:bg-slate-800 border border-slate-700 text-amber-200 text-[11px] font-medium flex items-center gap-1.5 transition-colors"
+                >
+                  <Film className="w-3 h-3 text-amber-300 shrink-0" />
+                  <span className="truncate">2-Min Project Overview</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <nav className="flex-1 overflow-y-auto p-2 space-y-1" aria-label="Primary Workspace Modules">
@@ -91,9 +129,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         </nav>
 
         <div className="p-3 border-t border-slate-800 text-[11px] text-slate-400 space-y-1">
-          <div className="font-medium text-slate-300">Prototype Research Notice</div>
+          <div className="font-medium text-amber-300/90">Research Prototype Notice</div>
           <p className="text-[10px] leading-relaxed text-slate-500">
-            Simulated outputs use transparent synthetic and published assumptions. Not field measurements.
+            Simulated models &amp; illustrative scenarios. Detailed optimization &amp; field validation are in progress.
           </p>
         </div>
       </aside>

@@ -88,10 +88,10 @@ export const AiOptimizationView: React.FC<AiOptimizationViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
         <div>
           <h2 className="text-lg font-semibold text-slate-100">
-            AI Forecasting & Techno-Economic Optimization Dashboard
+            Proposed AI Forecasting &amp; Dispatch Strategy Bench (Prototype Demo)
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Compare Rule-Based, Equity Optimization, and AI-Forecast + Optimization under identical SCN-{activeScenarioId} conditions. Dashed curves denote AI forecasts.
+            Demonstrates proposed Rule-Based, Equity Optimization, and AI-Forecast + Optimization behaviors under SCN-{activeScenarioId}. Dashed curves show illustrative forecasts; mathematical validation is ongoing.
           </p>
         </div>
       </div>
@@ -118,7 +118,7 @@ export const AiOptimizationView: React.FC<AiOptimizationViewProps> = ({
               <>
                 <Unplug className="w-4 h-4 text-amber-400 shrink-0" />
                 <span className="text-amber-300">
-                  Python Pyomo / HiGHS & scikit-learn Backend Disconnected ({backendStatus.backendUrl || 'No URL'})
+                  Proposed Strategy Demonstration Mode · Python Optimization Solver Offline
                 </span>
               </>
             )}
@@ -126,7 +126,7 @@ export const AiOptimizationView: React.FC<AiOptimizationViewProps> = ({
           <p className="text-[11px] text-slate-300 leading-relaxed">
             {backendStatus.connected
               ? `Active dispatch charts reflect live Python FastAPI calculations at ${backendStatus.backendUrl}. Strategy benchmark and sizing sweep below run locally in browser TypeScript for instant sensitivity comparison.`
-              : 'Backend-powered Pyomo+HiGHS MILP optimization and scikit-learn forecasting are disconnected. Charts and tables below are generated transparently by the local TypeScript heuristic prototype—not fabricated Python solver output.'}
+              : 'The full Python Pyomo/HiGHS MILP solver and scikit-learn forecasting models are still under research integration and currently disconnected. Results below are generated transparently by the browser prototype heuristic to illustrate the proposed control concept.'}
           </p>
         </div>
         {!backendStatus.connected && (

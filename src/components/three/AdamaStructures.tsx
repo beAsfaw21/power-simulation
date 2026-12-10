@@ -46,6 +46,7 @@ export interface Asset3DModelProps {
   params: SimulationParams;
   selected: boolean;
   hovered: boolean;
+  guidedHighlight?: boolean;
   isUpstream: boolean;
   isDownstream: boolean;
   showLabels: boolean;
@@ -138,6 +139,7 @@ export const Asset3DModel: React.FC<Asset3DModelProps> = ({
   params,
   selected,
   hovered,
+  guidedHighlight = false,
   isUpstream,
   isDownstream,
   showLabels,
@@ -244,6 +246,8 @@ export const Asset3DModel: React.FC<Asset3DModelProps> = ({
   const ringRadius = Math.max(asset.footprint[0], asset.footprint[2]) * 0.56 + 0.8;
   const ringColor = selected
     ? '#22D3EE'
+    : guidedHighlight
+    ? '#FBBF24'
     : hovered
     ? '#F59E0B'
     : isUpstream
@@ -252,7 +256,8 @@ export const Asset3DModel: React.FC<Asset3DModelProps> = ({
     ? '#10B981'
     : LAYER_CLASS_COLORS[asset.layerClass];
 
-  const showSelectionRing = selected || hovered || isUpstream || isDownstream || showProvenanceRings;
+  const showSelectionRing =
+    selected || guidedHighlight || hovered || isUpstream || isDownstream || showProvenanceRings;
   const labelHeight =
     asset.type === 'wind_turbine'
       ? 38
@@ -394,15 +399,28 @@ export const Asset3DModel: React.FC<Asset3DModelProps> = ({
       {renderAssetGeometry()}
 
       {showSelectionRing && asset.type !== 'hv_transmission' && (
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.06, 0]}>
-          <ringGeometry args={[ringRadius * 0.94, ringRadius, 36]} />
-          <meshBasicMaterial
-            color={ringColor}
-            transparent
-            opacity={selected ? 0.95 : hovered ? 0.8 : 0.55}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
+        <>
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.06, 0]}>
+            <ringGeometry args={[ringRadius * 0.94, ringRadius, 36]} />
+            <meshBasicMaterial
+              color={ringColor}
+              transparent
+              opacity={selected ? 0.95 : guidedHighlight ? 0.9 : hovered ? 0.8 : 0.55}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+          {guidedHighlight && (
+            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.08, 0]}>
+              <ringGeometry args={[ringRadius * 1.12, ringRadius * 1.24, 36]} />
+              <meshBasicMaterial
+                color="#38BDF8"
+                transparent
+                opacity={0.78}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+          )}
+        </>
       )}
 
       {shouldRenderLabel && labelTexture && (

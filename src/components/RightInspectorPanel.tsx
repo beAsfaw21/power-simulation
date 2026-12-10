@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Sun, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Info, Sun, X } from 'lucide-react';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -9,6 +9,7 @@ import {
   Tooltip,
 } from 'recharts';
 import {
+  AssetHourAllocation,
   HourlySimulationStep,
   MicrogridAsset,
   RooftopPvSiteSpec,
@@ -39,6 +40,46 @@ import {
   getTotalInstalledRooftopPvKwp,
 } from '../engine/distributedRooftopPv';
 
+function getPlainLanguageAssetSummary(
+  asset: MicrogridAsset,
+  step: HourlySimulationStep,
+  allocation?: AssetHourAllocation
+): string {
+  switch (asset.type) {
+    case 'solar_pv':
+      return `Converts daylight into clean electricity (${step.pvGenerationKw.toFixed(0)} kW simulated now). Cloud cover, sun angle, and panel heat change output continuously.`;
+    case 'bess':
+      return `Stores surplus solar power during sunny hours and discharges to keep lights and clinics running at night or during outages (currently ${step.batterySocPct.toFixed(0)}% charged).`;
+    case 'wind_turbine':
+      return `Proposed community wind generator meant to supplement solar during windy afternoons and evenings. Local wind suitability still requires field measurement.`;
+    case 'control_centre':
+      return `Acts as the neighborhood brain—monitoring weather, battery reserves, and building demand to coordinate proposed priority energy sharing.`;
+    case 'substation':
+    case 'hv_transmission':
+      return step.gridConnected
+        ? `Brings electricity from the regional utility network into the neighborhood (${step.gridImportKw.toFixed(0)} kW imported right now).`
+        : `Currently offline during a simulated utility outage, leaving the microgrid to run independently.`;
+    case 'transformer':
+    case 'pole_transformer':
+      return `Steps high-voltage distribution power down to safe 400 V / 230 V levels that homes, schools, and clinics can use.`;
+    case 'sensor':
+      return `Simulated smart meter or weather sensor feeding live voltage, power, and environmental readings to the microgrid controller.`;
+    case 'building': {
+      const tierLabel =
+        allocation?.priority === 1
+          ? 'Priority 1 (Critical life-safety service)'
+          : allocation?.priority === 2
+          ? 'Priority 2 (Important community service)'
+          : 'Priority 3 (General neighborhood consumer)';
+      return allocation
+        ? `${tierLabel}. Currently receiving ${allocation.allocatedKw.toFixed(1)} kW out of ${allocation.demandKw.toFixed(1)} kW requested.`
+        : `Community building connected to the local distribution network.`;
+    }
+    default:
+      return asset.description;
+  }
+}
+
 interface RightInspectorPanelProps {
   assets: MicrogridAsset[];
   selectedAssetId: string;
@@ -63,6 +104,7 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
   onCloseMobile,
 }) => {
   const [tab, setTab] = useState<'component' | 'parameters'>('component');
+  const [showAdvancedParams, setShowAdvancedParams] = useState(false);
 
   const distributionGraph = buildDistributionNetwork(params.distributionTopology ?? 'radial');
   const distributionTelemetry = computeDistributionItemTelemetry(
@@ -384,11 +426,20 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
                 </div>
               ) : (
                 <>
-              {/* Asset Header, Scientific Classification & Provenance */}
-              <div className="border-t border-slate-800 pt-3 space-y-1.5">
+              {/* Asset Header, Plain-Language Summary & Scientific Provenance */}
+              <div className="border-t border-slate-800 pt-3 space-y-2">
                 <h3 className="text-sm font-semibold text-slate-100 leading-snug">
                   {selectedAsset.name}
                 </h3>
+                <div className="bg-cyan-950/20 border border-cyan-800/40 rounded p-2.5 space-y-1">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-cyan-300 flex items-center gap-1">
+                    <Info className="w-3 h-3 shrink-0" />
+                    <span>In Everyday Terms</span>
+                  </div>
+                  <p className="text-xs text-slate-200 leading-relaxed">
+                    {getPlainLanguageAssetSummary(selectedAsset, currentStep, allocation)}
+                  </p>
+                </div>
                 <div className="text-[11px] font-medium text-amber-300/95 bg-amber-950/30 border border-amber-800/50 rounded px-2 py-1">
                   {selectedAsset.scientificLabel}
                 </div>
@@ -399,7 +450,7 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
                   <span aria-hidden="true">·</span>
                   <span className="font-mono-tabular">{selectedAsset.busId}</span>
                 </div>
-                <p className="text-xs text-slate-300 leading-relaxed pt-1">
+                <p className="text-[11px] text-slate-400 leading-relaxed">
                   {selectedAsset.description}
                 </p>
                 <p className="text-[11px] text-slate-500 leading-relaxed">
@@ -826,63 +877,46 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
               )}
             </>
           ) : (
-            <div className="space-y-4">
-              <ParameterGroup title="Solar PV Parameters">
-                <SliderParam id="param-pv-cap" label="Installed PV Capacity" value={params.pvCapacityKwp} min={80} max={600} step={20} unit="kWp" onChange={(v) => onUpdateParams({ pvCapacityKwp: v })} />
-                <SliderParam id="param-irr-scale" label="Solar Irradiance Scale" value={Math.round(params.irradianceScale * 100)} min={30} max={130} step={5} unit="%" onChange={(v) => onUpdateParams({ irradianceScale: v / 100 })} />
-                <SliderParam id="param-panel-eff" label="Panel Efficiency" value={params.panelEfficiencyPct} min={14} max={24} step={0.5} unit="%" onChange={(v) => onUpdateParams({ panelEfficiencyPct: v })} />
-                <SliderParam id="param-cloud" label="Cloud Cover" value={params.cloudCoverPct} min={0} max={95} step={5} unit="%" onChange={(v) => onUpdateParams({ cloudCoverPct: v })} />
-                <SliderParam id="param-temp" label="Ambient Temperature" value={params.ambientTempC} min={12} max={40} step={1} unit="°C" onChange={(v) => onUpdateParams({ ambientTempC: v })} />
-                <div className="border-t border-slate-800 pt-2 mt-1 space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <label htmlFor="rooftop-pv-enabled-toggle" className="text-slate-300">
-                      Distributed Rooftop PV Fleet (13 Bldgs)
-                    </label>
-                    <input
-                      id="rooftop-pv-enabled-toggle"
-                      type="checkbox"
-                      checked={params.rooftopPvEnabled !== false}
-                      onChange={(e) => onUpdateParams({ rooftopPvEnabled: e.target.checked })}
-                      className="accent-amber-500 w-4 h-4"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-400">
-                    <span>Fleet Installed Capacity</span>
-                    <span className="font-mono-tabular text-amber-300">
-                      {totalRooftopKwp.toFixed(0)} kWp
-                    </span>
-                  </div>
-                </div>
-              </ParameterGroup>
+            <div className="space-y-3.5">
+              <div className="bg-[#07090E] border border-slate-800 rounded p-2.5 text-[11px] text-slate-300 leading-relaxed">
+                Adjust core solar, battery, and outage controls below to test how the simulated
+                community responds. Expand advanced parameters for detailed engineering tuning.
+              </div>
 
-              <ParameterGroup title="Wind Generation (Proposed)">
-                <SliderParam id="param-wind-cap" label="Wind Turbine Capacity" value={params.windCapacityKw} min={0} max={150} step={10} unit="kW" onChange={(v) => onUpdateParams({ windCapacityKw: v })} />
-                <SliderParam id="param-wind-scale" label="Wind Speed Scale" value={Math.round(params.windSpeedScale * 100)} min={30} max={160} step={5} unit="%" onChange={(v) => onUpdateParams({ windSpeedScale: v / 100 })} />
-              </ParameterGroup>
-
-              <ParameterGroup title="Battery Storage (BESS)">
-                <SliderParam id="param-bess-cap" label="Battery Capacity" value={params.batteryCapacityKwh} min={160} max={1200} step={40} unit="kWh" onChange={(v) => onUpdateParams({ batteryCapacityKwh: v })} />
-                <SliderParam id="param-bess-chg" label="Max Charge Power" value={params.batteryMaxChargeKw} min={50} max={350} step={10} unit="kW" onChange={(v) => onUpdateParams({ batteryMaxChargeKw: v })} />
-                <SliderParam id="param-bess-dis" label="Max Discharge Power" value={params.batteryMaxDischargeKw} min={50} max={350} step={10} unit="kW" onChange={(v) => onUpdateParams({ batteryMaxDischargeKw: v })} />
-                <SliderParam id="param-init-soc" label="Initial State of Charge" value={params.initialSocPct} min={20} max={95} step={2} unit="%" onChange={(v) => onUpdateParams({ initialSocPct: v })} />
-                <SliderParam id="param-min-soc" label="Min Permitted SoC" value={params.minSocPct} min={10} max={40} step={5} unit="%" onChange={(v) => onUpdateParams({ minSocPct: v })} />
-                <SliderParam id="param-rte" label="Round-Trip Efficiency" value={params.roundTripEfficiencyPct} min={75} max={96} step={1} unit="%" onChange={(v) => onUpdateParams({ roundTripEfficiencyPct: v })} />
-              </ParameterGroup>
-
-              <ParameterGroup title="Community Peak Demands">
-                <SliderParam id="d-hh" label="Household Demand" value={params.householdPeakKw} min={30} max={180} step={6} unit="kW" onChange={(v) => onUpdateParams({ householdPeakKw: v })} />
-                <SliderParam id="d-hc" label="Health Centre Demand" value={params.healthCentrePeakKw} min={15} max={80} step={2} unit="kW" onChange={(v) => onUpdateParams({ healthCentrePeakKw: v })} />
-                <SliderParam id="d-sc" label="School Demand" value={params.schoolPeakKw} min={5} max={60} step={2} unit="kW" onChange={(v) => onUpdateParams({ schoolPeakKw: v })} />
-                <SliderParam id="d-wp" label="Water Pumping Demand" value={params.waterPumpingPeakKw} min={10} max={70} step={2} unit="kW" onChange={(v) => onUpdateParams({ waterPumpingPeakKw: v })} />
-                <SliderParam id="d-cc" label="Community Centre" value={params.communityCentrePeakKw} min={5} max={50} step={2} unit="kW" onChange={(v) => onUpdateParams({ communityCentrePeakKw: v })} />
-                <SliderParam id="d-bz" label="Market & Businesses" value={params.businessPeakKw} min={10} max={90} step={2} unit="kW" onChange={(v) => onUpdateParams({ businessPeakKw: v })} />
-                <SliderParam id="d-sh" label="Emergency Shelter" value={params.emergencyShelterPeakKw} min={8} max={60} step={2} unit="kW" onChange={(v) => onUpdateParams({ emergencyShelterPeakKw: v })} />
-              </ParameterGroup>
-
-              <ParameterGroup title="Grid & Dispatch Conditions">
+              <ParameterGroup title="Core Microgrid Controls">
+                <SliderParam
+                  id="param-pv-cap"
+                  label="Solar Park Capacity (kWp)"
+                  value={params.pvCapacityKwp}
+                  min={80}
+                  max={600}
+                  step={20}
+                  unit="kWp"
+                  onChange={(v) => onUpdateParams({ pvCapacityKwp: v })}
+                />
+                <SliderParam
+                  id="param-bess-cap"
+                  label="Battery Storage Size (kWh)"
+                  value={params.batteryCapacityKwh}
+                  min={160}
+                  max={1200}
+                  step={40}
+                  unit="kWh"
+                  onChange={(v) => onUpdateParams({ batteryCapacityKwh: v })}
+                />
+                <SliderParam
+                  id="param-cloud"
+                  label="Cloud Cover"
+                  value={params.cloudCoverPct}
+                  min={0}
+                  max={95}
+                  step={5}
+                  unit="%"
+                  onChange={(v) => onUpdateParams({ cloudCoverPct: v })}
+                />
                 <div className="flex items-center justify-between text-xs py-1">
                   <label htmlFor="grid-connected-toggle" className="text-slate-300">
-                    Main Grid Connected
+                    Utility Grid Connected
                   </label>
                   <input
                     id="grid-connected-toggle"
@@ -897,40 +931,9 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
                     className="accent-cyan-500 w-4 h-4"
                   />
                 </div>
-                <div className="flex items-center justify-between text-xs py-1">
-                  <label htmlFor="distribution-topology-select" className="text-slate-300">
-                    11 kV Feeder Topology
-                  </label>
-                  <select
-                    id="distribution-topology-select"
-                    value={params.distributionTopology ?? 'radial'}
-                    onChange={(e) =>
-                      onUpdateParams({
-                        distributionTopology: e.target.value as 'radial' | 'ring',
-                      })
-                    }
-                    className="bg-[#0B0F17] border border-slate-700 rounded px-2 py-1 text-[11px] text-cyan-200 focus:outline-none focus:border-cyan-500"
-                  >
-                    <option value="radial">Radial (Default)</option>
-                    <option value="ring">Ring Backup Tie</option>
-                  </select>
-                </div>
-                <div className="flex items-center justify-between text-xs py-1">
-                  <label htmlFor="grid-export-toggle" className="text-slate-300">
-                    Permit PV/Wind Grid Export
-                  </label>
-                  <input
-                    id="grid-export-toggle"
-                    type="checkbox"
-                    checked={params.gridExportPermitted}
-                    onChange={(e) => onUpdateParams({ gridExportPermitted: e.target.checked })}
-                    className="accent-cyan-500 w-4 h-4"
-                  />
-                </div>
-                <SliderParam id="param-grid-limit" label="Grid Import Limit" value={params.gridImportLimitKw} min={50} max={450} step={25} unit="kW" onChange={(v) => onUpdateParams({ gridImportLimitKw: v })} />
                 <SliderParam
                   id="param-grid-restore"
-                  label="Outage Duration"
+                  label="Simulated Outage Duration"
                   value={params.outageDurationHours}
                   min={0}
                   max={params.durationHours}
@@ -943,8 +946,118 @@ export const RightInspectorPanel: React.FC<RightInspectorPanelProps> = ({
                     })
                   }
                 />
-                <SliderParam id="param-hh-floor" label="Household Equity Floor" value={params.minHouseholdEquityFloorPct} min={15} max={60} step={5} unit="%" onChange={(v) => onUpdateParams({ minHouseholdEquityFloorPct: v })} />
+                <SliderParam
+                  id="param-hh-floor"
+                  label="Household Lifeline Equity Floor"
+                  value={params.minHouseholdEquityFloorPct}
+                  min={15}
+                  max={60}
+                  step={5}
+                  unit="%"
+                  onChange={(v) => onUpdateParams({ minHouseholdEquityFloorPct: v })}
+                />
               </ParameterGroup>
+
+              <button
+                type="button"
+                onClick={() => setShowAdvancedParams((v) => !v)}
+                aria-expanded={showAdvancedParams}
+                className="w-full px-3 py-2 rounded border border-slate-700 bg-[#07090E] hover:bg-slate-800 text-xs font-medium text-slate-200 flex items-center justify-between"
+              >
+                <span>Advanced Engineering Parameters</span>
+                {showAdvancedParams ? (
+                  <ChevronUp className="w-4 h-4 text-cyan-400" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-cyan-400" />
+                )}
+              </button>
+
+              {showAdvancedParams && (
+                <div className="space-y-3.5">
+                  <ParameterGroup title="Solar & Rooftop PV Details">
+                    <SliderParam id="param-irr-scale" label="Solar Irradiance Scale" value={Math.round(params.irradianceScale * 100)} min={30} max={130} step={5} unit="%" onChange={(v) => onUpdateParams({ irradianceScale: v / 100 })} />
+                    <SliderParam id="param-panel-eff" label="Panel Efficiency" value={params.panelEfficiencyPct} min={14} max={24} step={0.5} unit="%" onChange={(v) => onUpdateParams({ panelEfficiencyPct: v })} />
+                    <SliderParam id="param-temp" label="Ambient Temperature" value={params.ambientTempC} min={12} max={40} step={1} unit="°C" onChange={(v) => onUpdateParams({ ambientTempC: v })} />
+                    <div className="border-t border-slate-800 pt-2 mt-1 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <label htmlFor="rooftop-pv-enabled-toggle" className="text-slate-300">
+                          Distributed Rooftop PV Fleet (13 Bldgs)
+                        </label>
+                        <input
+                          id="rooftop-pv-enabled-toggle"
+                          type="checkbox"
+                          checked={params.rooftopPvEnabled !== false}
+                          onChange={(e) => onUpdateParams({ rooftopPvEnabled: e.target.checked })}
+                          className="accent-amber-500 w-4 h-4"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-400">
+                        <span>Fleet Installed Capacity</span>
+                        <span className="font-mono-tabular text-amber-300">
+                          {totalRooftopKwp.toFixed(0)} kWp
+                        </span>
+                      </div>
+                    </div>
+                  </ParameterGroup>
+
+                  <ParameterGroup title="Wind Generation (Proposed)">
+                    <SliderParam id="param-wind-cap" label="Wind Turbine Capacity" value={params.windCapacityKw} min={0} max={150} step={10} unit="kW" onChange={(v) => onUpdateParams({ windCapacityKw: v })} />
+                    <SliderParam id="param-wind-scale" label="Wind Speed Scale" value={Math.round(params.windSpeedScale * 100)} min={30} max={160} step={5} unit="%" onChange={(v) => onUpdateParams({ windSpeedScale: v / 100 })} />
+                  </ParameterGroup>
+
+                  <ParameterGroup title="Battery Electrical Limits (BESS)">
+                    <SliderParam id="param-bess-chg" label="Max Charge Power" value={params.batteryMaxChargeKw} min={50} max={350} step={10} unit="kW" onChange={(v) => onUpdateParams({ batteryMaxChargeKw: v })} />
+                    <SliderParam id="param-bess-dis" label="Max Discharge Power" value={params.batteryMaxDischargeKw} min={50} max={350} step={10} unit="kW" onChange={(v) => onUpdateParams({ batteryMaxDischargeKw: v })} />
+                    <SliderParam id="param-init-soc" label="Initial State of Charge" value={params.initialSocPct} min={20} max={95} step={2} unit="%" onChange={(v) => onUpdateParams({ initialSocPct: v })} />
+                    <SliderParam id="param-min-soc" label="Min Permitted SoC" value={params.minSocPct} min={10} max={40} step={5} unit="%" onChange={(v) => onUpdateParams({ minSocPct: v })} />
+                    <SliderParam id="param-rte" label="Round-Trip Efficiency" value={params.roundTripEfficiencyPct} min={75} max={96} step={1} unit="%" onChange={(v) => onUpdateParams({ roundTripEfficiencyPct: v })} />
+                  </ParameterGroup>
+
+                  <ParameterGroup title="Community Peak Demands">
+                    <SliderParam id="d-hh" label="Household Demand" value={params.householdPeakKw} min={30} max={180} step={6} unit="kW" onChange={(v) => onUpdateParams({ householdPeakKw: v })} />
+                    <SliderParam id="d-hc" label="Health Centre Demand" value={params.healthCentrePeakKw} min={15} max={80} step={2} unit="kW" onChange={(v) => onUpdateParams({ healthCentrePeakKw: v })} />
+                    <SliderParam id="d-sc" label="School Demand" value={params.schoolPeakKw} min={5} max={60} step={2} unit="kW" onChange={(v) => onUpdateParams({ schoolPeakKw: v })} />
+                    <SliderParam id="d-wp" label="Water Pumping Demand" value={params.waterPumpingPeakKw} min={10} max={70} step={2} unit="kW" onChange={(v) => onUpdateParams({ waterPumpingPeakKw: v })} />
+                    <SliderParam id="d-cc" label="Community Centre" value={params.communityCentrePeakKw} min={5} max={50} step={2} unit="kW" onChange={(v) => onUpdateParams({ communityCentrePeakKw: v })} />
+                    <SliderParam id="d-bz" label="Market & Businesses" value={params.businessPeakKw} min={10} max={90} step={2} unit="kW" onChange={(v) => onUpdateParams({ businessPeakKw: v })} />
+                    <SliderParam id="d-sh" label="Emergency Shelter" value={params.emergencyShelterPeakKw} min={8} max={60} step={2} unit="kW" onChange={(v) => onUpdateParams({ emergencyShelterPeakKw: v })} />
+                  </ParameterGroup>
+
+                  <ParameterGroup title="Feeder Topology & Grid Limits">
+                    <div className="flex items-center justify-between text-xs py-1">
+                      <label htmlFor="distribution-topology-select" className="text-slate-300">
+                        11 kV Feeder Topology
+                      </label>
+                      <select
+                        id="distribution-topology-select"
+                        value={params.distributionTopology ?? 'radial'}
+                        onChange={(e) =>
+                          onUpdateParams({
+                            distributionTopology: e.target.value as 'radial' | 'ring',
+                          })
+                        }
+                        className="bg-[#0B0F17] border border-slate-700 rounded px-2 py-1 text-[11px] text-cyan-200 focus:outline-none focus:border-cyan-500"
+                      >
+                        <option value="radial">Radial (Default)</option>
+                        <option value="ring">Ring Backup Tie</option>
+                      </select>
+                    </div>
+                    <div className="flex items-center justify-between text-xs py-1">
+                      <label htmlFor="grid-export-toggle" className="text-slate-300">
+                        Permit PV/Wind Grid Export
+                      </label>
+                      <input
+                        id="grid-export-toggle"
+                        type="checkbox"
+                        checked={params.gridExportPermitted}
+                        onChange={(e) => onUpdateParams({ gridExportPermitted: e.target.checked })}
+                        className="accent-cyan-500 w-4 h-4"
+                      />
+                    </div>
+                    <SliderParam id="param-grid-limit" label="Grid Import Limit" value={params.gridImportLimitKw} min={50} max={450} step={25} unit="kW" onChange={(v) => onUpdateParams({ gridImportLimitKw: v })} />
+                  </ParameterGroup>
+                </div>
+              )}
             </div>
           )}
         </div>

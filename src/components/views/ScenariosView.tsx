@@ -79,10 +79,10 @@ export const ScenariosView: React.FC<ScenariosViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
         <div>
           <h2 className="text-lg font-semibold text-slate-100">
-            Disaster & Resilience Scenario Library (Scenarios A–I)
+            Disaster &amp; Resilience Scenario Library (Illustrative Scenarios A–I)
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Deterministic outage, weather, battery aging, flood isolation, and demand surge simulations compared against Normal Operation (SCN-A).
+            Simulated outage, weather, battery aging, flood isolation, and demand surge test cases compared against Normal Operation (SCN-A). All outputs are prototype simulations, not field measurements.
           </p>
         </div>
         <button

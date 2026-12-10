@@ -156,7 +156,13 @@ const SceneEnvironmentAndRig: React.FC<{
   isPlaying: boolean;
   darkBackdrop: boolean;
   lightningFlash: number;
-  customFocusPose: { pos: [number, number, number]; target: [number, number, number]; nonce: number } | null;
+  customFocusPose: {
+    pos: [number, number, number];
+    target: [number, number, number];
+    nonce: number;
+    smoothLambda?: number;
+  } | null;
+  guidedActive: boolean;
 }> = ({
   step,
   solar,
@@ -169,13 +175,20 @@ const SceneEnvironmentAndRig: React.FC<{
   darkBackdrop,
   lightningFlash,
   customFocusPose,
+  guidedActive,
 }) => {
   const { gl, scene, camera, invalidate } = useThree();
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const transitioningRef = useRef(false);
+  const transitionLambdaRef = useRef(8);
   const desiredPosRef = useRef(new THREE.Vector3(...CAMERA_MODES.aerial.pos));
   const desiredTargetRef = useRef(new THREE.Vector3(...CAMERA_MODES.aerial.target));
   const keysPressedRef = useRef<Set<string>>(new Set());
+  const savedBeforeGuidedRef = useRef<{
+    pos: [number, number, number];
+    target: [number, number, number];
+  } | null>(null);
+  const wasGuidedRef = useRef(false);
 
   // RoomEnvironment PMREM IBL
   useEffect(() => {
@@ -257,11 +270,40 @@ const SceneEnvironmentAndRig: React.FC<{
     return () => window.clearInterval(timer);
   }, [isSoftwareGl, isPlaying, invalidate, step.hourIndex]);
 
+  // Capture camera pose before guided/cinematic mode and smoothly restore upon exit
+  useEffect(() => {
+    if (guidedActive && !wasGuidedRef.current) {
+      const tgt = controlsRef.current?.target;
+      savedBeforeGuidedRef.current = {
+        pos: [camera.position.x, camera.position.y, camera.position.z],
+        target: tgt ? [tgt.x, tgt.y, tgt.z] : [...CAMERA_MODES.aerial.target],
+      };
+      wasGuidedRef.current = true;
+    } else if (!guidedActive && wasGuidedRef.current) {
+      wasGuidedRef.current = false;
+      const restore = savedBeforeGuidedRef.current ?? CAMERA_MODES.aerial;
+      savedBeforeGuidedRef.current = null;
+      desiredPosRef.current.set(...restore.pos);
+      desiredTargetRef.current.set(...restore.target);
+      transitionLambdaRef.current = 4.2;
+      if (controlsRef.current && isSoftwareGl) {
+        camera.position.copy(desiredPosRef.current);
+        controlsRef.current.target.copy(desiredTargetRef.current);
+        controlsRef.current.update();
+        transitioningRef.current = false;
+      } else {
+        transitioningRef.current = true;
+      }
+      invalidate();
+    }
+  }, [guidedActive, camera, isSoftwareGl, invalidate]);
+
   useEffect(() => {
     if (modeVersion === 0) return;
     const preset = CAMERA_MODES[cameraMode];
     desiredPosRef.current.set(...preset.pos);
     desiredTargetRef.current.set(...preset.target);
+    transitionLambdaRef.current = 8;
     if (
       controlsRef.current &&
       (isSoftwareGl ||
@@ -286,6 +328,7 @@ const SceneEnvironmentAndRig: React.FC<{
     if (!customFocusPose) return;
     desiredPosRef.current.set(...customFocusPose.pos);
     desiredTargetRef.current.set(...customFocusPose.target);
+    transitionLambdaRef.current = customFocusPose.smoothLambda ?? 8;
     if (controlsRef.current && isSoftwareGl) {
       camera.position.copy(desiredPosRef.current);
       controlsRef.current.target.copy(desiredTargetRef.current);
@@ -302,7 +345,7 @@ const SceneEnvironmentAndRig: React.FC<{
     const dt = Math.min(delta, 0.05);
 
     if (transitioningRef.current) {
-      const alpha = 1 - Math.exp(-8 * dt);
+      const alpha = 1 - Math.exp(-transitionLambdaRef.current * dt);
       camera.position.lerp(desiredPosRef.current, alpha);
       controlsRef.current.target.lerp(desiredTargetRef.current, alpha);
       controlsRef.current.update();
@@ -524,6 +567,85 @@ const MeasureDistanceOverlay: React.FC<{
   );
 };
 
+const MicrogridBoundaryOverlay: React.FC<{ visible: boolean }> = ({ visible }) => {
+  const boundaryTex = useMemo(() => {
+    if (!visible || typeof document === 'undefined') return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = 460;
+    canvas.height = 76;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = 'rgba(8, 47, 73, 0.92)';
+      ctx.strokeStyle = '#22D3EE';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(4, 4, 452, 68, 12);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#E0F2FE';
+      ctx.font = 'bold 21px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Proposed Zone E Community Microgrid Boundary', 230, 45);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }, [visible]);
+
+  useEffect(() => {
+    return () => {
+      boundaryTex?.dispose();
+    };
+  }, [boundaryTex]);
+
+  if (!visible) return null;
+
+  const corners: [number, number, number][] = [
+    [-70, 0.45, -90],
+    [98, 0.45, -90],
+    [98, 0.45, 96],
+    [-70, 0.45, 96],
+    [-70, 0.45, -90],
+  ];
+
+  return (
+    <group>
+      <Line
+        points={corners}
+        color="#22D3EE"
+        lineWidth={3.5}
+        dashed
+        dashSize={4}
+        gapSize={2}
+      />
+      {corners.slice(0, 4).map((pt, i) => (
+        <mesh key={i} position={[pt[0], 1.8, pt[2]]}>
+          <cylinderGeometry args={[0.25, 0.25, 3.6, 10]} />
+          <meshStandardMaterial color="#22D3EE" emissive="#22D3EE" emissiveIntensity={0.85} />
+        </mesh>
+      ))}
+      {boundaryTex && (
+        <sprite position={[14, 16, -90]} scale={[28, 4.6, 1]} renderOrder={14}>
+          <spriteMaterial map={boundaryTex} transparent depthTest={false} />
+        </sprite>
+      )}
+    </group>
+  );
+};
+
+export interface GuidedSceneOverlay {
+  active: boolean;
+  cameraPos: [number, number, number];
+  cameraTarget: [number, number, number];
+  nonce: number;
+  highlightedAssetIds: string[];
+  showFlows: boolean;
+  showLabels: boolean;
+  showCommsNetwork: boolean;
+  showMicrogridBoundary: boolean;
+  isPlaying: boolean;
+}
+
 interface AdamaNeighborhoodSceneProps {
   assets: MicrogridAsset[];
   step: HourlySimulationStep;
@@ -541,6 +663,7 @@ interface AdamaNeighborhoodSceneProps {
   importedFeatures: ImportedGeoFeature[];
   showActualGisLayer: boolean;
   focusRequest?: { buildingId: string; nonce: number } | null;
+  guidedOverlay?: GuidedSceneOverlay | null;
 }
 
 export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
@@ -560,6 +683,7 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
   importedFeatures,
   showActualGisLayer,
   focusRequest = null,
+  guidedOverlay = null,
 }) => {
   const isSoftwareGl = useMemo(() => detectSoftwareWebGL(), []);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -576,7 +700,25 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
   const [contextLost, setContextLost] = useState(false);
   const [lightningFlash, setLightningFlash] = useState(0);
 
+  const guidedActive = Boolean(guidedOverlay?.active);
+  const effectiveShowFlows = guidedActive ? Boolean(guidedOverlay?.showFlows) : showFlows;
+  const effectiveShowLabels = guidedActive ? Boolean(guidedOverlay?.showLabels) : showLabels;
+  const effectiveShowComms = guidedActive ? Boolean(guidedOverlay?.showCommsNetwork) : showCommsNetwork;
+  const effectiveIsPlaying = guidedActive ? Boolean(guidedOverlay?.isPlaying) : isPlaying;
+  const highlightedAssetSet = useMemo(
+    () => new Set(guidedActive ? guidedOverlay?.highlightedAssetIds ?? [] : []),
+    [guidedActive, guidedOverlay?.highlightedAssetIds]
+  );
+
   const customFocusPose = useMemo(() => {
+    if (guidedOverlay?.active) {
+      return {
+        pos: guidedOverlay.cameraPos,
+        target: guidedOverlay.cameraTarget,
+        nonce: guidedOverlay.nonce,
+        smoothLambda: 2.8,
+      };
+    }
     if (!focusRequest) return null;
     const urban = URBAN_BUILDINGS.find((b) => b.id === focusRequest.buildingId);
     if (urban) {
@@ -587,6 +729,7 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
         pos: [bx - Math.max(14, bw * 0.6), bh + Math.max(12, bw * 0.52), bz + Math.max(18, bd * 0.95)] as [number, number, number],
         target: [bx, roofY, bz] as [number, number, number],
         nonce: focusRequest.nonce,
+        smoothLambda: 8,
       };
     }
     const core = assets.find((a) => a.id === focusRequest.buildingId);
@@ -596,10 +739,11 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
         pos: [bx - 16, 17, bz + 20] as [number, number, number],
         target: [bx, 4.5, bz] as [number, number, number],
         nonce: focusRequest.nonce,
+        smoothLambda: 8,
       };
     }
     return null;
-  }, [focusRequest, assets]);
+  }, [guidedOverlay, focusRequest, assets]);
 
   const solar = useMemo(
     () =>
@@ -744,16 +888,17 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
             isSoftwareGl={isSoftwareGl}
             cameraMode={cameraMode}
             modeVersion={modeVersion}
-            isPlaying={isPlaying}
+            isPlaying={effectiveIsPlaying}
             darkBackdrop={!showTerrain || undergroundView}
             lightningFlash={lightningFlash}
             customFocusPose={customFocusPose}
+            guidedActive={guidedActive}
           />
 
           <WeatherEffects3D
             solar={solar}
             weather={weather}
-            isPlaying={isPlaying}
+            isPlaying={effectiveIsPlaying}
             speedMult={speedMult}
             isSoftwareGl={isSoftwareGl}
             visible={!undergroundView}
@@ -772,7 +917,7 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
               rainfallMmPerHr={weather.rainfallMmPerHr}
               gridOnline={step.gridConnected}
               streetLightsPowered={step.totalServedKw > 10}
-              isPlaying={isPlaying}
+              isPlaying={effectiveIsPlaying}
               speedMult={speedMult}
               undergroundView={undergroundView}
               showBuildings={showBuildings}
@@ -823,9 +968,13 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
 
             <CommunicationNetworkOverlay
               assets={assets}
-              visible={showCommsNetwork && !undergroundView}
+              visible={effectiveShowComms && !undergroundView}
               floodActive={floodActive}
-              isPlaying={isPlaying}
+              isPlaying={effectiveIsPlaying}
+            />
+
+            <MicrogridBoundaryOverlay
+              visible={Boolean(guidedActive && guidedOverlay?.showMicrogridBoundary && !undergroundView)}
             />
 
             {assets.map((asset) => {
@@ -841,15 +990,16 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
                   params={params}
                   selected={selectedAssetId === asset.id}
                   hovered={hoveredId === asset.id}
+                  guidedHighlight={highlightedAssetSet.has(asset.id)}
                   isUpstream={connectedSets.upstream.has(asset.id)}
                   isDownstream={connectedSets.downstream.has(asset.id)}
-                  showLabels={showLabels}
+                  showLabels={effectiveShowLabels}
                   suppressLabels={cameraMode === 'ai_control' || cameraMode === 'street' || cameraMode === 'pole_tx'}
                   showProvenanceRings={showProvenanceRings}
                   showBuildings={showBuildings}
                   isNight={isNight}
                   lightDimFactor={solar.streetlightDimFactor}
-                  isPlaying={isPlaying}
+                  isPlaying={effectiveIsPlaying}
                   speedMult={speedMult}
                   onSelect={(id) => {
                     if (!measureMode) onSelectAsset(id);
@@ -859,12 +1009,12 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
               );
             })}
 
-            {showFlows && (
+            {effectiveShowFlows && (
               <EnergyFlowParticles
                 step={step}
                 speedMult={speedMult}
                 floodActive={floodActive}
-                isPlaying={isPlaying}
+                isPlaying={effectiveIsPlaying}
               />
             )}
           </group>
@@ -873,7 +1023,9 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
         </Canvas>
       </WebGLErrorBoundary>
 
-      {/* Top-Left Camera Modes & Layer Visibility Toolbar (2 crisp rows, zero clutter) */}
+      {!guidedActive && (
+        <>
+          {/* Top-Left Camera Modes & Layer Visibility Toolbar (2 crisp rows, zero clutter) */}
       <div className="absolute top-3 left-3 right-3 sm:right-auto z-10 flex flex-col gap-1 bg-[#0B0F17]/95 border border-slate-800 rounded-md px-2 py-1.5 max-w-[calc(100%-1.5rem)]">
         <div className="flex flex-wrap items-center gap-0.5">
           {(Object.keys(CAMERA_MODES) as CameraModeId[]).map((modeKey) => (
@@ -1069,10 +1221,12 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
         </div>
       </div>
 
-      {/* Bottom-Left Synthetic Geography Reminder */}
-      <div className="absolute bottom-3 left-3 z-10 px-2.5 py-1 rounded bg-[#0B0F17]/90 border border-slate-800 text-[10px] text-slate-400 lg:max-w-[calc(100%-380px)] truncate">
-        Adama Urban Neighborhood · Conventional City Grid (Zones A–D) coupled via PCC to Proposed Community Microgrid (Zone E)
-      </div>
+          {/* Bottom-Left Synthetic Geography Reminder */}
+          <div className="absolute bottom-3 left-3 z-10 px-2.5 py-1 rounded bg-[#0B0F17]/90 border border-slate-800 text-[10px] text-slate-400 lg:max-w-[calc(100%-380px)] truncate">
+            Adama Urban Neighborhood · Conventional City Grid (Zones A–D) coupled via PCC to Proposed Community Microgrid (Zone E)
+          </div>
+        </>
+      )}
     </div>
   );
 };
