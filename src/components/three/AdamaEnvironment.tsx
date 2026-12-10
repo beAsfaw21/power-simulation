@@ -11,6 +11,8 @@ import {
 import { URBAN_ROUNDABOUTS } from '../../engine/urbanCityLayout';
 import {
   getAsphaltMaterial,
+  getCachedBasicMaterial,
+  getCachedStandardMaterial,
   getCobblestoneRoadMaterial,
   getCompoundLawnMaterial,
   getConcreteSidewalkMaterial,
@@ -19,6 +21,11 @@ import {
   getUnpavedLateriteMaterial,
 } from './proceduralMaterials';
 import { OuterAdamaNeighborhood } from './OuterAdamaNeighborhood';
+import {
+  GRAPHICS_QUALITY_PRESETS,
+  GraphicsQualityConfig,
+} from '../../utils/graphicsQuality';
+import { GeometryPart, mergeStaticParts } from './sharedPrimitives';
 
 export { terrainHeightAt };
 
@@ -41,9 +48,10 @@ interface AdamaEnvironmentProps {
   undergroundView: boolean;
   showBuildings: boolean;
   showTerrain: boolean;
+  qualityConfig?: GraphicsQualityConfig;
 }
 
-export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
+export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = React.memo(({
   floodActive,
   importedFeatures,
   showActualGisLayer,
@@ -59,6 +67,7 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
   undergroundView,
   showBuildings,
   showTerrain,
+  qualityConfig = GRAPHICS_QUALITY_PRESETS.balanced,
 }) => {
   const lateriteMat = useMemo(() => {
     const base = getLateriteSoilMaterial().clone();
@@ -76,10 +85,12 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
   const lawnMat = useMemo(() => getCompoundLawnMaterial(), []);
   const copperMat = useMemo(() => getCopperMaterial(), []);
 
+  const terrainSegs = qualityConfig.terrainSegments;
+
   // Expanded 760m x 760m Rift-Valley terrain geometry with graded urban basin & foothills
   const terrainGeo = useMemo(() => {
     const span = SITE_DIMENSIONS.terrainSpanM;
-    const geo = new THREE.PlaneGeometry(span, span, 96, 96);
+    const geo = new THREE.PlaneGeometry(span, span, terrainSegs, terrainSegs);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
@@ -109,7 +120,7 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
     return geo;
-  }, []);
+  }, [terrainSegs]);
 
   useEffect(() => {
     lateriteMat.transparent = undergroundView;
@@ -133,12 +144,141 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
     });
   }, [rainfallMmPerHr, asphaltMainEW, asphaltMainNS, asphaltRing, cobbleEW, cobbleNS, cobbleLane]);
 
+  const staticMerged = useMemo(() => {
+    const sidewalkParts: GeometryPart[] = [];
+    const sidewalkRects: [number, number, number, number][] = [
+      [-172, 5.9, 44, 1.8], [-118, 5.9, 46, 1.8], [-35, 5.9, 60, 1.8], [31, 5.9, 52, 1.8], [84, 5.9, 34, 1.8], [160, 5.9, 62, 1.8],
+      [-172, -5.9, 44, 1.8], [-118, -5.9, 46, 1.8], [-35, -5.9, 60, 1.8], [31, -5.9, 52, 1.8], [84, -5.9, 34, 1.8], [160, -5.9, 62, 1.8],
+      [5.4, -138, 1.8, 42], [-5.4, -138, 1.8, 42],
+      [5.4, -80, 1.8, 54], [-5.4, -80, 1.8, 54],
+      [5.4, -24, 1.8, 38], [-5.4, -24, 1.8, 38],
+      [5.4, 24, 1.8, 38], [-5.4, 24, 1.8, 38],
+      [5.4, 72, 1.8, 38], [-5.4, 72, 1.8, 38],
+      [5.4, 134, 1.8, 40], [-5.4, 134, 1.8, 40],
+      [18, -116.8, 336, 1.6], [18, -107.2, 336, 1.6],
+      [-74, 108.8, 126, 1.6], [68, 108.8, 108, 1.6],
+      [-74, 99.2, 126, 1.6], [68, 99.2, 108, 1.6],
+      [-150.8, 0, 1.6, 290], [-141.2, 0, 1.6, 290],
+      [119.2, -78, 1.6, 136], [119.2, 78, 1.6, 136],
+      [128.8, -78, 1.6, 136], [128.8, 78, 1.6, 136],
+    ];
+    for (const [sx, sz, sw, sd] of sidewalkRects) {
+      sidewalkParts.push({ box: [sw, 0.16, sd], position: [sx, 0.1, sz] });
+    }
+    const medians: [number, number, number][] = [
+      [-175.5, 0, 45], [-107.5, 0, 63], [-36, 0, 56], [32, 0, 48], [90, 0, 44], [167, 0, 62],
+      [-107.5, 104, 63], [-38.5, 104, 51], [34.5, 104, 43], [92.5, 104, 49], [160.5, 104, 59],
+    ];
+    for (const [mx, mz, mw] of medians) {
+      sidewalkParts.push({ box: [mw, 0.14, 0.88], position: [mx, 0.08, mz] });
+    }
+    const chX = SITE_DIMENSIONS.drainageChannelX;
+    for (const bz of [0, -112, 104]) {
+      sidewalkParts.push({ box: [8.4, 0.18, 10.4], position: [chX, 0.07, bz] });
+    }
+    for (const rb of URBAN_ROUNDABOUTS) {
+      sidewalkParts.push({
+        cylinder: [rb.innerRadius + 0.45, rb.innerRadius + 0.55, 0.16, 24],
+        position: [rb.x, 0.13, rb.z],
+      });
+    }
+
+    const lawnParts: GeometryPart[] = [];
+    const verges: [number, number, number, number][] = [
+      [-46, -121, 90, 2.8], [48, -121, 88, 2.8], [-46, 113.2, 74, 2.8], [56, 113.2, 84, 2.8],
+      [-34, -8.8, 56, 2.2], [32, -8.8, 46, 2.2], [-34, 8.8, 56, 2.2], [32, 8.8, 46, 2.2],
+    ];
+    for (const [gx, gz, gw, gd] of verges) {
+      lawnParts.push({ box: [gw, 0.06, gd], position: [gx, 0.03, gz] });
+    }
+    for (const [mx, mz, mw] of medians) {
+      lawnParts.push({ box: [mw - 0.5, 0.06, 0.54], position: [mx, 0.16, mz] });
+    }
+    for (const rb of URBAN_ROUNDABOUTS) {
+      lawnParts.push({
+        cylinder: [rb.innerRadius, rb.innerRadius, 0.1, 24],
+        position: [rb.x, 0.23, rb.z],
+      });
+    }
+
+    const markingParts: GeometryPart[] = [];
+    for (let idx = 0; idx < 32; idx++) {
+      const mz = -152 + idx * 9.8;
+      if (Math.abs(mz) < 7 || Math.abs(mz + 48) < 6 || Math.abs(mz - 48) < 6 || Math.abs(mz + 112) < 6 || Math.abs(mz - 104) < 13) continue;
+      markingParts.push({ box: [0.2, 0.01, 4.2], position: [0, 0.075, mz] });
+    }
+    for (const o of [-2.8, -1.4, 0, 1.4, 2.8]) {
+      markingParts.push({ box: [0.6, 0.01, 2.2], position: [o, 0.078, 6.4] });
+      markingParts.push({ box: [0.6, 0.01, 2.2], position: [o, 0.078, -6.4] });
+    }
+    for (const oz of [-2.6, -1.3, 0, 1.3, 2.6]) {
+      markingParts.push({ box: [2.1, 0.01, 0.55], position: [-13.2, 0.078, 104 + oz] });
+      markingParts.push({ box: [2.1, 0.01, 0.55], position: [13.2, 0.078, 104 + oz] });
+      markingParts.push({ box: [2.1, 0.01, 0.55], position: [-64.5, 0.078, 104 + oz] });
+    }
+
+    const drainageWallGeo = mergeStaticParts([
+      { box: [0.55, 0.5, 230], position: [chX - 3.4, -0.04, 0] },
+      { box: [0.55, 0.5, 230], position: [chX + 3.4, -0.04, 0] },
+    ]);
+
+    const roadSignCoords: [number, number][] = [
+      [-6.4, 6.6], [6.4, -6.6], [-64.5, 6.6], [67.2, -6.6], [-141.0, 6.6], [119.0, -106.5],
+    ];
+    const signPoleGeo = mergeStaticParts(
+      roadSignCoords.map(([sx, sz]) => ({ cylinder: [0.045, 0.045, 2.6, 6], position: [sx, 1.3, sz] }))
+    );
+    const signPlateGeo = mergeStaticParts(
+      roadSignCoords.map(([sx, sz]) => ({ box: [0.62, 0.62, 0.045], position: [sx, 2.45, sz] }))
+    );
+
+    const busStops: [number, number, number][] = [
+      [198.8, -48, Math.PI / 2],
+      [-200.8, -32, -Math.PI / 2],
+      [-38, 153.4, Math.PI],
+    ];
+    const busBackGeo = mergeStaticParts(
+      busStops.map(([bx, bz, brot]) => ({
+        box: [4.2, 2.3, 0.14],
+        position: [bx - Math.sin(brot) * 0.7, 1.39, bz - Math.cos(brot) * 0.7],
+        rotation: [0, brot, 0],
+      }))
+    );
+    const busRoofGeo = mergeStaticParts(
+      busStops.map(([bx, bz, brot]) => ({
+        box: [4.5, 0.12, 1.8],
+        position: [bx, 2.62, bz],
+        rotation: [0.1, brot, 0],
+      }))
+    );
+    const busBenchGeo = mergeStaticParts(
+      busStops.map(([bx, bz, brot]) => ({
+        box: [3.2, 0.12, 0.52],
+        position: [bx - Math.sin(brot) * 0.3, 0.59, bz - Math.cos(brot) * 0.3],
+        rotation: [0, brot, 0],
+      }))
+    );
+
+    return {
+      sidewalkGeo: mergeStaticParts(sidewalkParts),
+      lawnGeo: mergeStaticParts(lawnParts),
+      markingGeo: mergeStaticParts(markingParts),
+      drainageWallGeo,
+      signPoleGeo,
+      signPlateGeo,
+      busBackGeo,
+      busRoofGeo,
+      busBenchGeo,
+    };
+  }, []);
+
   useEffect(() => {
     return () => {
       terrainGeo.dispose();
       lateriteMat.dispose();
+      Object.values(staticMerged).forEach((g) => g.dispose());
     };
-  }, [terrainGeo, lateriteMat]);
+  }, [terrainGeo, lateriteMat, staticMerged]);
 
   // 1. Instanced Acacia & Eucalyptus Trees + Roadside Shrubs + Basalt Rocks
   const trunkRef = useRef<THREE.InstancedMesh>(null);
@@ -581,16 +721,23 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
   }, []);
 
   const windTimeRef = useRef(0);
+  const windThrottleRef = useRef(0);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    if (isPlaying) {
-      animTimeRef.current += dt * Math.min(speedMult, 2.5);
-      updateActors(animTimeRef.current);
-    }
-    if (windSpeedMs > 1.5) {
-      windTimeRef.current += dt * (isPlaying ? Math.min(2.2, 0.8 + speedMult * 0.05) : 0.7);
-      updateWindVegetation(windTimeRef.current);
+    if (!isPlaying) return;
+
+    animTimeRef.current += dt * Math.min(speedMult, 2.5);
+    updateActors(animTimeRef.current);
+
+    if (qualityConfig.enableDynamicWindSway && windSpeedMs > 1.5) {
+      windThrottleRef.current += dt;
+      if (windThrottleRef.current >= 0.05) {
+        const stepDt = windThrottleRef.current;
+        windThrottleRef.current = 0;
+        windTimeRef.current += stepDt * Math.min(2.2, 0.8 + speedMult * 0.05);
+        updateWindVegetation(windTimeRef.current);
+      }
     }
   });
 
@@ -710,162 +857,60 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
           <primitive object={asphaltRing} attach="material" />
         </mesh>
 
-        {/* Neighborhood Roadside Bus Stop Shelters (Stadium, Clinic/Market, Menahariya) */}
-        {[
-          [198.8, -48, Math.PI / 2],
-          [-200.8, -32, -Math.PI / 2],
-          [-38, 153.4, Math.PI],
-        ].map(([bx, bz, brot], bi) => (
-          <group key={`busstop_${bi}`} position={[bx, 0.14, bz]} rotation={[0, brot, 0]}>
-            <mesh position={[0, 1.25, -0.7]} castShadow>
-              <boxGeometry args={[4.2, 2.3, 0.14]} />
-              <meshStandardMaterial color="#0369A1" roughness={0.45} />
-            </mesh>
-            <mesh position={[0, 2.48, 0]} rotation={[0.1, 0, 0]} castShadow>
-              <boxGeometry args={[4.5, 0.12, 1.8]} />
-              <meshStandardMaterial color="#1E293B" roughness={0.45} metalness={0.35} />
-            </mesh>
-            <mesh position={[0, 0.45, -0.3]} castShadow>
-              <boxGeometry args={[3.2, 0.12, 0.52]} />
-              <meshStandardMaterial color="#B45309" roughness={0.75} />
-            </mesh>
-          </group>
-        ))}
+        {/* Merged Concrete Sidewalks, Culvert Bridges, Boulevard Medians & Roundabout Curbs (1 draw call) */}
+        <mesh geometry={staticMerged.sidewalkGeo} material={sidewalkMat} receiveShadow />
 
-        {/* Planted Green Roadside Verge Strips along Urban Boulevards */}
-        {[
-          [-46, -121, 90, 2.8],
-          [48, -121, 88, 2.8],
-          [-46, 113.2, 74, 2.8],
-          [56, 113.2, 84, 2.8],
-          [-34, -8.8, 56, 2.2],
-          [32, -8.8, 46, 2.2],
-          [-34, 8.8, 56, 2.2],
-          [32, 8.8, 46, 2.2],
-        ].map(([gx, gz, gw, gd], gi) => (
-          <mesh key={`verge_${gi}`} position={[gx, 0.03, gz]} receiveShadow>
-            <boxGeometry args={[gw, 0.06, gd]} />
-            <primitive object={lawnMat} attach="material" />
-          </mesh>
-        ))}
+        {/* Merged Roadside Verges, Median Lawns & Roundabout Greens (1 draw call) */}
+        <mesh geometry={staticMerged.lawnGeo} material={lawnMat} receiveShadow />
 
-        {/* Landscaped Ethiopian Urban Roundabouts (South Gateway & East Kebele Gateway) */}
+        {/* Merged Road Dashes & Crosswalk Markings (1 draw call) */}
+        <mesh
+          geometry={staticMerged.markingGeo}
+          material={getCachedBasicMaterial('env_road_markings', {
+            color: '#F1F5F9',
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+          })}
+        />
+
+        {/* Merged Roadside Bus Stop Shelters & Junction Safety Signs (5 draw calls total) */}
+        <mesh
+          geometry={staticMerged.busBackGeo}
+          material={getCachedStandardMaterial('env_bus_back', { color: '#0369A1', roughness: 0.45 })}
+        />
+        <mesh
+          geometry={staticMerged.busRoofGeo}
+          material={getCachedStandardMaterial('env_bus_roof', { color: '#1E293B', roughness: 0.45, metalness: 0.35 })}
+        />
+        <mesh
+          geometry={staticMerged.busBenchGeo}
+          material={getCachedStandardMaterial('env_bus_bench', { color: '#B45309', roughness: 0.75 })}
+        />
+        <mesh
+          geometry={staticMerged.signPoleGeo}
+          material={getCachedStandardMaterial('env_sign_pole', { color: '#94A3B8', metalness: 0.7, roughness: 0.3 })}
+        />
+        <mesh
+          geometry={staticMerged.signPlateGeo}
+          material={getCachedStandardMaterial('env_sign_plate', { color: '#DC2626', roughness: 0.4 })}
+        />
+
+        {/* Landscaped Ethiopian Urban Roundabouts (Asphalt apron + Landmark Obelisk) */}
         {URBAN_ROUNDABOUTS.map((rb) => (
           <group key={rb.id} position={[rb.x, 0.04, rb.z]}>
             <mesh receiveShadow>
-              <cylinderGeometry args={[rb.outerRadius, rb.outerRadius + 0.3, 0.06, 32]} />
+              <cylinderGeometry args={[rb.outerRadius, rb.outerRadius + 0.3, 0.06, 24]} />
               <primitive object={asphaltRing} attach="material" />
             </mesh>
-            <mesh position={[0, 0.09, 0]} receiveShadow>
-              <cylinderGeometry args={[rb.innerRadius + 0.45, rb.innerRadius + 0.55, 0.16, 28]} />
-              <primitive object={sidewalkMat} attach="material" />
-            </mesh>
-            <mesh position={[0, 0.19, 0]} receiveShadow>
-              <cylinderGeometry args={[rb.innerRadius, rb.innerRadius, 0.1, 28]} />
-              <primitive object={lawnMat} attach="material" />
-            </mesh>
-            {/* Central Civic Obelisk / Landmark Pillar */}
-            <mesh position={[0, 1.45, 0]} castShadow>
+            <mesh position={[0, 1.45, 0]}>
               <cylinderGeometry args={[0.35, 0.55, 2.6, 8]} />
-              <meshStandardMaterial color="#CBD5E1" roughness={0.75} />
+              <primitive object={getCachedStandardMaterial('env_rb_pillar', { color: '#CBD5E1', roughness: 0.75 })} attach="material" />
             </mesh>
             <mesh position={[0, 2.95, 0]}>
-              <sphereGeometry args={[0.42, 10, 10]} />
-              <meshStandardMaterial color="#F59E0B" metalness={0.65} roughness={0.28} />
+              <sphereGeometry args={[0.42, 8, 8]} />
+              <primitive object={getCachedStandardMaterial('env_rb_orb', { color: '#F59E0B', metalness: 0.65, roughness: 0.28 })} attach="material" />
             </mesh>
           </group>
-        ))}
-
-        {/* Concrete Raised Sidewalks along Core & District Arterials */}
-        {[
-          [-172, 5.9, 44, 1.8], [-118, 5.9, 46, 1.8], [-35, 5.9, 60, 1.8], [31, 5.9, 52, 1.8], [84, 5.9, 34, 1.8], [160, 5.9, 62, 1.8],
-          [-172, -5.9, 44, 1.8], [-118, -5.9, 46, 1.8], [-35, -5.9, 60, 1.8], [31, -5.9, 52, 1.8], [84, -5.9, 34, 1.8], [160, -5.9, 62, 1.8],
-          [5.4, -138, 1.8, 42], [-5.4, -138, 1.8, 42],
-          [5.4, -80, 1.8, 54], [-5.4, -80, 1.8, 54],
-          [5.4, -24, 1.8, 38], [-5.4, -24, 1.8, 38],
-          [5.4, 24, 1.8, 38], [-5.4, 24, 1.8, 38],
-          [5.4, 72, 1.8, 38], [-5.4, 72, 1.8, 38],
-          [5.4, 134, 1.8, 40], [-5.4, 134, 1.8, 40],
-          // North & South Ring Sidewalks
-          [18, -116.8, 336, 1.6], [18, -107.2, 336, 1.6],
-          [-74, 108.8, 126, 1.6], [68, 108.8, 108, 1.6],
-          [-74, 99.2, 126, 1.6], [68, 99.2, 108, 1.6],
-          // West & East Collector Sidewalks
-          [-150.8, 0, 1.6, 290], [-141.2, 0, 1.6, 290],
-          [119.2, -78, 1.6, 136], [119.2, 78, 1.6, 136],
-          [128.8, -78, 1.6, 136], [128.8, 78, 1.6, 136],
-        ].map(([sx, sz, sw, sd], idx) => (
-          <mesh key={idx} position={[sx, 0.1, sz]} receiveShadow>
-            <boxGeometry args={[sw, 0.16, sd]} />
-            <primitive object={sidewalkMat} attach="material" />
-          </mesh>
-        ))}
-
-        {/* Raised Landscaped Boulevard Medians along Main EW Avenue (Z=0) & South Boulevard (Z=104) */}
-        {[
-          [-175.5, 0, 45],
-          [-107.5, 0, 63],
-          [-36, 0, 56],
-          [32, 0, 48],
-          [90, 0, 44],
-          [167, 0, 62],
-          [-107.5, 104, 63],
-          [-38.5, 104, 51],
-          [34.5, 104, 43],
-          [92.5, 104, 49],
-          [160.5, 104, 59],
-        ].map(([mx, mz, mw], mi) => (
-          <group key={`median_${mi}`} position={[mx, 0.08, mz]}>
-            <mesh receiveShadow>
-              <boxGeometry args={[mw, 0.14, 0.88]} />
-              <primitive object={sidewalkMat} attach="material" />
-            </mesh>
-            <mesh position={[0, 0.08, 0]} receiveShadow>
-              <boxGeometry args={[mw - 0.5, 0.06, 0.54]} />
-              <primitive object={lawnMat} attach="material" />
-            </mesh>
-          </group>
-        ))}
-
-        {/* Dashed Road Centerlines & Crosswalks (secondary avenues & N-S collector) */}
-        {Array.from({ length: 32 }).map((_, idx) => {
-          const mz = -152 + idx * 9.8;
-          if (Math.abs(mz) < 7 || Math.abs(mz + 48) < 6 || Math.abs(mz - 48) < 6 || Math.abs(mz + 112) < 6 || Math.abs(mz - 104) < 13) return null;
-          return (
-            <mesh key={`ns_${idx}`} position={[0, 0.075, mz]} rotation={[-Math.PI / 2, 0, 0]}>
-              <planeGeometry args={[0.2, 4.2]} />
-              <meshBasicMaterial color="#E2E8F0" polygonOffset polygonOffsetFactor={-1} />
-            </mesh>
-          );
-        })}
-        {[-2.8, -1.4, 0, 1.4, 2.8].map((o, idx) => (
-          <React.Fragment key={`cw_${idx}`}>
-            <mesh position={[o, 0.078, 6.4]} rotation={[-Math.PI / 2, 0, 0]}>
-              <planeGeometry args={[0.6, 2.2]} />
-              <meshBasicMaterial color="#F8FAFC" polygonOffset polygonOffsetFactor={-2} />
-            </mesh>
-            <mesh position={[o, 0.078, -6.4]} rotation={[-Math.PI / 2, 0, 0]}>
-              <planeGeometry args={[0.6, 2.2]} />
-              <meshBasicMaterial color="#F8FAFC" polygonOffset polygonOffsetFactor={-2} />
-            </mesh>
-          </React.Fragment>
-        ))}
-        {/* South Boulevard & Petrol Station Gateway Zebra Crosswalks */}
-        {[-2.6, -1.3, 0, 1.3, 2.6].map((oz, idx) => (
-          <React.Fragment key={`sb_cw_${idx}`}>
-            <mesh position={[-13.2, 0.078, 104 + oz]} rotation={[-Math.PI / 2, 0, 0]}>
-              <planeGeometry args={[2.1, 0.55]} />
-              <meshBasicMaterial color="#F8FAFC" polygonOffset polygonOffsetFactor={-2} />
-            </mesh>
-            <mesh position={[13.2, 0.078, 104 + oz]} rotation={[-Math.PI / 2, 0, 0]}>
-              <planeGeometry args={[2.1, 0.55]} />
-              <meshBasicMaterial color="#F8FAFC" polygonOffset polygonOffsetFactor={-2} />
-            </mesh>
-            <mesh position={[-64.5, 0.078, 104 + oz]} rotation={[-Math.PI / 2, 0, 0]}>
-              <planeGeometry args={[2.1, 0.55]} />
-              <meshBasicMaterial color="#F8FAFC" polygonOffset polygonOffsetFactor={-2} />
-            </mesh>
-          </React.Fragment>
         ))}
 
         {/* Secondary Ethiopian Basalt Cobblestone Community Streets */}
@@ -926,48 +971,16 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
           <primitive object={unpavedMat} attach="material" />
         </mesh>
 
-        {/* Eastern Stormwater Drainage Channel (X = 106) with Culvert Bridges */}
-        <group position={[SITE_DIMENSIONS.drainageChannelX, 0, 0]}>
-          <mesh position={[0, -0.25, 0]} receiveShadow>
-            <boxGeometry args={[6.4, 0.1, 230]} />
-            <meshStandardMaterial color="#374151" roughness={0.92} />
-          </mesh>
-          <mesh position={[-3.4, -0.04, 0]} receiveShadow>
-            <boxGeometry args={[0.55, 0.5, 230]} />
-            <meshStandardMaterial color="#9CA3AF" roughness={0.85} />
-          </mesh>
-          <mesh position={[3.4, -0.04, 0]} receiveShadow>
-            <boxGeometry args={[0.55, 0.5, 230]} />
-            <meshStandardMaterial color="#9CA3AF" roughness={0.85} />
-          </mesh>
-          {[0, -112, 104].map((bz, bi) => (
-            <mesh key={bi} position={[0, 0.07, bz]} receiveShadow>
-              <boxGeometry args={[8.4, 0.18, 10.4]} />
-              <primitive object={sidewalkMat} attach="material" />
-            </mesh>
-          ))}
-        </group>
-
-        {/* Road Safety Signs at Major Junctions */}
-        {[
-          [-6.4, 6.6],
-          [6.4, -6.6],
-          [-64.5, 6.6],
-          [67.2, -6.6],
-          [-141.0, 6.6],
-          [119.0, -106.5],
-        ].map(([sx, sz], idx) => (
-          <group key={idx} position={[sx, 0, sz]}>
-            <mesh position={[0, 1.3, 0]} castShadow>
-              <cylinderGeometry args={[0.045, 0.045, 2.6, 6]} />
-              <meshStandardMaterial color="#94A3B8" metalness={0.7} roughness={0.3} />
-            </mesh>
-            <mesh position={[0, 2.45, 0]} castShadow>
-              <boxGeometry args={[0.62, 0.62, 0.045]} />
-              <meshStandardMaterial color="#DC2626" roughness={0.4} />
-            </mesh>
-          </group>
-        ))}
+        {/* Eastern Stormwater Drainage Channel (X = 106) */}
+        <mesh position={[SITE_DIMENSIONS.drainageChannelX, -0.25, 0]} receiveShadow>
+          <boxGeometry args={[6.4, 0.1, 230]} />
+          <primitive object={getCachedStandardMaterial('env_drain_bed', { color: '#374151', roughness: 0.92 })} attach="material" />
+        </mesh>
+        <mesh
+          geometry={staticMerged.drainageWallGeo}
+          material={getCachedStandardMaterial('env_drain_wall', { color: '#9CA3AF', roughness: 0.85 })}
+          receiveShadow
+        />
       </group>
 
       {/* Rain Puddles along Urban Arterials & Drainage Shoulders */}
@@ -1050,23 +1063,23 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
 
       {/* Instanced Ethiopian Acacia & Eucalyptus Trees + Roadside Shrubs + Basalt Rocks */}
       <group visible={showTerrain && showBuildings && !undergroundView}>
-        <instancedMesh ref={trunkRef} args={[undefined, undefined, treeCoords.length]} castShadow frustumCulled={false}>
-          <cylinderGeometry args={[0.15, 0.25, 3.3, 7]} />
+        <instancedMesh ref={trunkRef} args={[undefined, undefined, treeCoords.length]} castShadow={qualityConfig.id !== 'performance'} frustumCulled={false}>
+          <cylinderGeometry args={[0.15, 0.25, 3.3, 6]} />
           <meshStandardMaterial color="#5A4231" roughness={0.92} />
         </instancedMesh>
-        <instancedMesh ref={canopyLowerRef} args={[undefined, undefined, treeCoords.length]} castShadow frustumCulled={false}>
-          <dodecahedronGeometry args={[1.7, 1]} />
+        <instancedMesh ref={canopyLowerRef} args={[undefined, undefined, treeCoords.length]} castShadow={qualityConfig.id !== 'performance'} frustumCulled={false}>
+          <dodecahedronGeometry args={[1.7, 0]} />
           <meshStandardMaterial color="#FFFFFF" roughness={0.86} />
         </instancedMesh>
-        <instancedMesh ref={canopyTopRef} args={[undefined, undefined, treeCoords.length]} castShadow frustumCulled={false}>
-          <dodecahedronGeometry args={[1.38, 1]} />
+        <instancedMesh ref={canopyTopRef} args={[undefined, undefined, treeCoords.length]} castShadow={qualityConfig.id !== 'performance'} frustumCulled={false}>
+          <dodecahedronGeometry args={[1.38, 0]} />
           <meshStandardMaterial color="#FFFFFF" roughness={0.84} />
         </instancedMesh>
-        <instancedMesh ref={shrubRef} args={[undefined, undefined, shrubCoords.length]} castShadow frustumCulled={false}>
-          <dodecahedronGeometry args={[0.78, 1]} />
+        <instancedMesh ref={shrubRef} args={[undefined, undefined, shrubCoords.length]} frustumCulled={false}>
+          <dodecahedronGeometry args={[0.78, 0]} />
           <meshStandardMaterial color="#4B723E" roughness={0.88} />
         </instancedMesh>
-        <instancedMesh ref={rockRef} args={[undefined, undefined, rockCoords.length]} castShadow receiveShadow frustumCulled={false}>
+        <instancedMesh ref={rockRef} args={[undefined, undefined, rockCoords.length]} receiveShadow frustumCulled={false}>
           <dodecahedronGeometry args={[0.98, 0]} />
           <meshStandardMaterial color="#57534E" roughness={0.94} />
         </instancedMesh>
@@ -1080,8 +1093,8 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
           const convOn = effDim > 0.05 && gridOnline;
           return (
             <>
-              <instancedMesh ref={mgPoleRef} args={[undefined, undefined, microgridLightCoords.length]} castShadow frustumCulled={false}>
-                <cylinderGeometry args={[0.075, 0.115, 6.2, 8]} />
+              <instancedMesh ref={mgPoleRef} args={[undefined, undefined, microgridLightCoords.length]} frustumCulled={false}>
+                <cylinderGeometry args={[0.075, 0.115, 6.2, 6]} />
                 <meshStandardMaterial color="#64748B" metalness={0.65} roughness={0.35} />
               </instancedMesh>
               <instancedMesh ref={mgArmRef} args={[undefined, undefined, microgridLightCoords.length]} frustumCulled={false}>
@@ -1103,7 +1116,7 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
                 visible={mgOn && effDim > 0.12}
                 frustumCulled={false}
               >
-                <circleGeometry args={[5.8, 16]} />
+                <circleGeometry args={[5.8, 12]} />
                 <meshBasicMaterial
                   color="#FDE68A"
                   transparent
@@ -1113,8 +1126,8 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
               </instancedMesh>
 
               {/* Conventional City Streetlights (lose power on utility outage!) */}
-              <instancedMesh ref={convPoleRef} args={[undefined, undefined, conventionalLightCoords.length]} castShadow frustumCulled={false}>
-                <cylinderGeometry args={[0.075, 0.115, 6.2, 8]} />
+              <instancedMesh ref={convPoleRef} args={[undefined, undefined, conventionalLightCoords.length]} frustumCulled={false}>
+                <cylinderGeometry args={[0.075, 0.115, 6.2, 6]} />
                 <meshStandardMaterial color="#64748B" metalness={0.65} roughness={0.35} />
               </instancedMesh>
               <instancedMesh ref={convArmRef} args={[undefined, undefined, conventionalLightCoords.length]} frustumCulled={false}>
@@ -1136,7 +1149,7 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
                 visible={convOn && effDim > 0.12}
                 frustumCulled={false}
               >
-                <circleGeometry args={[5.4, 16]} />
+                <circleGeometry args={[5.4, 12]} />
                 <meshBasicMaterial
                   color="#FDE68A"
                   transparent
@@ -1154,15 +1167,16 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
         visible={showTerrain && showBuildings && !undergroundView}
         cityPowered={gridOnline}
         lightDimFactor={lightDimFactor ?? (isNight ? 1 : 0)}
+        enableShadows={qualityConfig.id !== 'performance'}
       />
 
       {/* Composite Animated Ethiopian Vehicles & Articulated Pedestrians */}
       <group visible={showTerrain && showBuildings && !undergroundView}>
-        <instancedMesh ref={vehicleBodyRef} args={[undefined, undefined, vehicles.length]} castShadow frustumCulled={false}>
+        <instancedMesh ref={vehicleBodyRef} args={[undefined, undefined, vehicles.length]} frustumCulled={false}>
           <boxGeometry args={[1, 1, 1]} />
           <meshStandardMaterial color="#FFFFFF" roughness={0.38} metalness={0.38} />
         </instancedMesh>
-        <instancedMesh ref={vehicleCabinRef} args={[undefined, undefined, vehicles.length]} castShadow frustumCulled={false}>
+        <instancedMesh ref={vehicleCabinRef} args={[undefined, undefined, vehicles.length]} frustumCulled={false}>
           <boxGeometry args={[1, 1, 1]} />
           <meshStandardMaterial color="#E2E8F0" roughness={0.32} metalness={0.28} />
         </instancedMesh>
@@ -1175,16 +1189,16 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
           <meshStandardMaterial color="#111827" roughness={0.85} />
         </instancedMesh>
 
-        <instancedMesh ref={pedLegsRef} args={[undefined, undefined, pedestrians.length]} castShadow frustumCulled={false}>
+        <instancedMesh ref={pedLegsRef} args={[undefined, undefined, pedestrians.length]} frustumCulled={false}>
           <boxGeometry args={[1, 1, 1]} />
           <meshStandardMaterial color="#1E293B" roughness={0.85} />
         </instancedMesh>
-        <instancedMesh ref={pedBodyRef} args={[undefined, undefined, pedestrians.length]} castShadow frustumCulled={false}>
+        <instancedMesh ref={pedBodyRef} args={[undefined, undefined, pedestrians.length]} frustumCulled={false}>
           <boxGeometry args={[1, 1, 1]} />
           <meshStandardMaterial color="#FFFFFF" roughness={0.82} />
         </instancedMesh>
         <instancedMesh ref={pedHeadRef} args={[undefined, undefined, pedestrians.length]} frustumCulled={false}>
-          <sphereGeometry args={[0.5, 8, 8]} />
+          <sphereGeometry args={[0.5, 6, 6]} />
           <meshStandardMaterial color="#5C3A28" roughness={0.8} />
         </instancedMesh>
       </group>
@@ -1220,4 +1234,4 @@ export const AdamaEnvironment: React.FC<AdamaEnvironmentProps> = ({
         })}
     </group>
   );
-};
+});

@@ -1,7 +1,9 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
+import * as THREE from 'three';
 import { RooftopPvSiteTelemetry } from '../../types/microgrid';
 import { UrbanBuildingSpec } from '../../engine/urbanCityLayout';
 import {
+  getCachedStandardMaterial,
   getCompoundLawnMaterial,
   getConcreteTrimMaterial,
   getCorrugatedIronMaterial,
@@ -10,6 +12,13 @@ import {
   getShopSignTexture,
   getStuccoMaterial,
 } from './proceduralMaterials';
+import {
+  GeometryPart,
+  UNIT_SPHERE_8_GEO,
+  getSharedBoxGeometry,
+  getSharedCylinderGeometry,
+  mergeStaticParts,
+} from './sharedPrimitives';
 import { FramedWindow, ConventionalMeterBox } from './EthiopianBuildings';
 import { CompositeParkedCar } from './EthiopianUrbanDistricts';
 import {
@@ -17,160 +26,166 @@ import {
   RooftopPvWallEquipment,
 } from './RooftopPvAssembly';
 
+const SHARED_TREE_CANOPY_GEO = new THREE.DodecahedronGeometry(1.65, 1);
+
 const CampusWaterTank: React.FC<{
   position: [number, number, number];
   capacityLiters?: number;
-}> = ({ position, capacityLiters = 5000 }) => {
+}> = React.memo(({ position, capacityLiters = 5000 }) => {
   const r = capacityLiters >= 5000 ? 0.85 : 0.68;
   const h = capacityLiters >= 5000 ? 1.55 : 1.25;
+  const baseGeo = getSharedBoxGeometry(r * 2.1, 0.5, r * 2.1);
+  const tankGeo = getSharedCylinderGeometry(r, r, h, 12);
+  const capGeo = getSharedCylinderGeometry(r * 0.45, r * 0.5, 0.14, 10);
+
+  const baseMat = getCachedStandardMaterial('campus_tank_base', { color: '#475569', roughness: 0.65, metalness: 0.45 });
+  const tankMat = getCachedStandardMaterial('campus_tank_body', { color: '#0284C7', roughness: 0.42 });
+  const capMat = getCachedStandardMaterial('campus_tank_cap', { color: '#0369A1', roughness: 0.4 });
+
   return (
     <group position={position}>
-      <mesh position={[0, 0.25, 0]} castShadow>
-        <boxGeometry args={[r * 2.1, 0.5, r * 2.1]} />
-        <meshStandardMaterial color="#475569" roughness={0.65} metalness={0.45} />
-      </mesh>
-      <mesh position={[0, 0.5 + h / 2, 0]} castShadow>
-        <cylinderGeometry args={[r, r, h, 14]} />
-        <meshStandardMaterial color="#0284C7" roughness={0.42} />
-      </mesh>
-      <mesh position={[0, 0.5 + h + 0.08, 0]}>
-        <cylinderGeometry args={[r * 0.45, r * 0.5, 0.14, 12]} />
-        <meshStandardMaterial color="#0369A1" roughness={0.4} />
-      </mesh>
+      <mesh position={[0, 0.25, 0]} geometry={baseGeo} material={baseMat} castShadow />
+      <mesh position={[0, 0.5 + h / 2, 0]} geometry={tankGeo} material={tankMat} castShadow />
+      <mesh position={[0, 0.5 + h + 0.08, 0]} geometry={capGeo} material={capMat} />
     </group>
   );
-};
+});
 
 const CampusShuttleBus: React.FC<{
   position: [number, number, number];
   rotationY?: number;
   bodyColor?: string;
-}> = ({ position, rotationY = 0, bodyColor = '#1E40AF' }) => (
-  <group position={position} rotation={[0, rotationY, 0]}>
-    <mesh position={[0, 1.05, 0]} castShadow>
-      <boxGeometry args={[8.6, 1.45, 2.25]} />
-      <meshStandardMaterial color={bodyColor} roughness={0.38} metalness={0.25} />
-    </mesh>
-    <mesh position={[0, 2.05, 0]} castShadow>
-      <boxGeometry args={[8.4, 0.72, 2.18]} />
-      <meshStandardMaterial color="#F8FAFC" roughness={0.35} />
-    </mesh>
-    <mesh position={[0, 1.88, 0]}>
-      <boxGeometry args={[8.46, 0.64, 2.27]} />
-      <meshStandardMaterial color="#0F172A" roughness={0.14} metalness={0.55} />
-    </mesh>
-    {[-2.8, 2.6].map((wx, i) => (
-      <React.Fragment key={i}>
-        <mesh position={[wx, 0.42, 1.08]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-          <cylinderGeometry args={[0.42, 0.42, 0.24, 10]} />
-          <meshStandardMaterial color="#111827" roughness={0.88} />
-        </mesh>
-        <mesh position={[wx, 0.42, -1.08]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-          <cylinderGeometry args={[0.42, 0.42, 0.24, 10]} />
-          <meshStandardMaterial color="#111827" roughness={0.88} />
-        </mesh>
-      </React.Fragment>
-    ))}
-  </group>
-);
+}> = React.memo(({ position, rotationY = 0, bodyColor = '#1E40AF' }) => {
+  const lowerGeo = getSharedBoxGeometry(8.6, 1.45, 2.25);
+  const upperGeo = getSharedBoxGeometry(8.4, 0.72, 2.18);
+  const glassGeo = getSharedBoxGeometry(8.46, 0.64, 2.27);
+  const wheelGeo = getSharedCylinderGeometry(0.42, 0.42, 0.24, 10);
+
+  const bodyMat = getCachedStandardMaterial(`shuttle_body_${bodyColor}`, { color: bodyColor, roughness: 0.38, metalness: 0.25 });
+  const roofMat = getCachedStandardMaterial('shuttle_roof', { color: '#F8FAFC', roughness: 0.35 });
+  const glassMat = getCachedStandardMaterial('shuttle_glass', { color: '#0F172A', roughness: 0.14, metalness: 0.55 });
+  const wheelMat = getCachedStandardMaterial('shuttle_wheel', { color: '#111827', roughness: 0.88 });
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, 1.05, 0]} geometry={lowerGeo} material={bodyMat} castShadow />
+      <mesh position={[0, 2.05, 0]} geometry={upperGeo} material={roofMat} />
+      <mesh position={[0, 1.88, 0]} geometry={glassGeo} material={glassMat} />
+      {[-2.8, 2.6].map((wx, i) => (
+        <React.Fragment key={i}>
+          <mesh position={[wx, 0.42, 1.08]} rotation={[Math.PI / 2, 0, 0]} geometry={wheelGeo} material={wheelMat} />
+          <mesh position={[wx, 0.42, -1.08]} rotation={[Math.PI / 2, 0, 0]} geometry={wheelGeo} material={wheelMat} />
+        </React.Fragment>
+      ))}
+    </group>
+  );
+});
 
 const CampusStudentFigure: React.FC<{
   position: [number, number, number];
   shirtColor: string;
   rotationY?: number;
-}> = ({ position, shirtColor, rotationY = 0 }) => (
-  <group position={position} rotation={[0, rotationY, 0]}>
-    {/* Legs */}
-    <mesh position={[-0.1, 0.42, 0]} castShadow>
-      <cylinderGeometry args={[0.06, 0.055, 0.84, 6]} />
-      <meshStandardMaterial color="#1E293B" roughness={0.85} />
-    </mesh>
-    <mesh position={[0.1, 0.42, 0]} castShadow>
-      <cylinderGeometry args={[0.06, 0.055, 0.84, 6]} />
-      <meshStandardMaterial color="#1E293B" roughness={0.85} />
-    </mesh>
-    {/* Torso */}
-    <mesh position={[0, 1.12, 0]} castShadow>
-      <boxGeometry args={[0.36, 0.58, 0.2]} />
-      <meshStandardMaterial color={shirtColor} roughness={0.78} />
-    </mesh>
-    {/* Backpack */}
-    <mesh position={[0, 1.15, -0.14]} castShadow>
-      <boxGeometry args={[0.26, 0.36, 0.12]} />
-      <meshStandardMaterial color="#334155" roughness={0.8} />
-    </mesh>
-    {/* Head */}
-    <mesh position={[0, 1.56, 0]} castShadow>
-      <sphereGeometry args={[0.14, 8, 8]} />
-      <meshStandardMaterial color="#5C3A21" roughness={0.75} />
-    </mesh>
-  </group>
-);
+}> = React.memo(({ position, shirtColor, rotationY = 0 }) => {
+  const legGeo = getSharedCylinderGeometry(0.06, 0.055, 0.84, 6);
+  const torsoGeo = getSharedBoxGeometry(0.36, 0.58, 0.2);
+  const packGeo = getSharedBoxGeometry(0.26, 0.36, 0.12);
+
+  const pantsMat = getCachedStandardMaterial('student_pants', { color: '#1E293B', roughness: 0.85 });
+  const shirtMat = getCachedStandardMaterial(`student_shirt_${shirtColor}`, { color: shirtColor, roughness: 0.78 });
+  const packMat = getCachedStandardMaterial('student_pack', { color: '#334155', roughness: 0.8 });
+  const headMat = getCachedStandardMaterial('student_head', { color: '#5C3A21', roughness: 0.75 });
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh position={[-0.1, 0.42, 0]} geometry={legGeo} material={pantsMat} />
+      <mesh position={[0.1, 0.42, 0]} geometry={legGeo} material={pantsMat} />
+      <mesh position={[0, 1.12, 0]} geometry={torsoGeo} material={shirtMat} castShadow />
+      <mesh position={[0, 1.15, -0.14]} geometry={packGeo} material={packMat} />
+      <mesh position={[0, 1.56, 0]} scale={[0.14, 0.14, 0.14]} geometry={UNIT_SPHERE_8_GEO} material={headMat} />
+    </group>
+  );
+});
 
 const CampusShadeTree: React.FC<{
   position: [number, number, number];
   scale?: number;
   foliageColor?: string;
-}> = ({ position, scale = 1, foliageColor = '#2F6B35' }) => (
-  <group position={position} scale={scale}>
-    <mesh position={[0, 1.6, 0]} castShadow>
-      <cylinderGeometry args={[0.16, 0.24, 3.2, 7]} />
-      <meshStandardMaterial color="#5A4231" roughness={0.92} />
-    </mesh>
-    <mesh position={[0, 3.35, 0]} scale={[1.45, 0.65, 1.4]} castShadow>
-      <dodecahedronGeometry args={[1.65, 1]} />
-      <meshStandardMaterial color={foliageColor} roughness={0.86} />
-    </mesh>
-  </group>
-);
+}> = React.memo(({ position, scale = 1, foliageColor = '#2F6B35' }) => {
+  const trunkGeo = getSharedCylinderGeometry(0.16, 0.24, 3.2, 7);
+  const trunkMat = getCachedStandardMaterial('campus_tree_trunk', { color: '#5A4231', roughness: 0.92 });
+  const foliageMat = getCachedStandardMaterial(`campus_tree_leaf_${foliageColor}`, { color: foliageColor, roughness: 0.86 });
+
+  return (
+    <group position={position} scale={scale}>
+      <mesh position={[0, 1.6, 0]} geometry={trunkGeo} material={trunkMat} castShadow />
+      <mesh position={[0, 3.35, 0]} scale={[1.45, 0.65, 1.4]} geometry={SHARED_TREE_CANOPY_GEO} material={foliageMat} castShadow />
+    </group>
+  );
+});
 
 const CampusFenceRun: React.FC<{
   start: [number, number];
   end: [number, number];
-}> = ({ start, end }) => {
+}> = React.memo(({ start, end }) => {
   const dx = end[0] - start[0];
   const dz = end[1] - start[1];
   const len = Math.hypot(dx, dz);
   const midX = (start[0] + end[0]) / 2;
   const midZ = (start[1] + end[1]) / 2;
   const rotY = Math.atan2(dx, dz);
-  const postCount = Math.max(2, Math.floor(len / 5.5) + 1);
+
+  const wallMat = useMemo(
+    () => getCachedStandardMaterial('campus_fence_wall', { color: '#D6CEC0', roughness: 0.86 }),
+    []
+  );
+  const railMat = useMemo(
+    () => getCachedStandardMaterial('campus_fence_rail', { color: '#1E293B', metalness: 0.55, roughness: 0.4 }),
+    []
+  );
+  const postMat = useMemo(
+    () => getCachedStandardMaterial('campus_fence_post', { color: '#94A3B8', roughness: 0.78 }),
+    []
+  );
+
+  const { railGeo, postGeo } = useMemo(() => {
+    const postCount = Math.max(2, Math.floor(len / 5.5) + 1);
+    const rails = mergeStaticParts([
+      { box: [0.1, 0.08, len], position: [0, 1.65, 0] },
+      { box: [0.08, 0.06, len], position: [0, 1.28, 0] },
+    ]);
+    const postParts: GeometryPart[] = [];
+    for (let i = 0; i < postCount; i++) {
+      const pz = -len / 2 + (i / (postCount - 1)) * len;
+      postParts.push({ box: [0.38, 1.84, 0.38], position: [0, 0.92, pz] });
+    }
+    const posts = mergeStaticParts(postParts);
+    return { railGeo: rails, postGeo: posts };
+  }, [len]);
+
+  useEffect(() => {
+    return () => {
+      railGeo.dispose();
+      postGeo.dispose();
+    };
+  }, [railGeo, postGeo]);
+
+  const wallGeo = getSharedBoxGeometry(0.26, 0.9, len);
 
   return (
     <group position={[midX, 0, midZ]} rotation={[0, rotY, 0]}>
-      {/* Low masonry dwarf wall */}
-      <mesh position={[0, 0.45, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.26, 0.9, len]} />
-        <meshStandardMaterial color="#D6CEC0" roughness={0.86} />
-      </mesh>
-      {/* Top steel security rail */}
-      <mesh position={[0, 1.65, 0]}>
-        <boxGeometry args={[0.1, 0.08, len]} />
-        <meshStandardMaterial color="#1E293B" metalness={0.55} roughness={0.4} />
-      </mesh>
-      <mesh position={[0, 1.28, 0]}>
-        <boxGeometry args={[0.08, 0.06, len]} />
-        <meshStandardMaterial color="#1E293B" metalness={0.55} roughness={0.4} />
-      </mesh>
-      {Array.from({ length: postCount }).map((_, i) => {
-        const pz = -len / 2 + (i / (postCount - 1)) * len;
-        return (
-          <mesh key={i} position={[0, 0.92, pz]} castShadow>
-            <boxGeometry args={[0.38, 1.84, 0.38]} />
-            <meshStandardMaterial color="#94A3B8" roughness={0.78} />
-          </mesh>
-        );
-      })}
+      <mesh position={[0, 0.45, 0]} geometry={wallGeo} material={wallMat} castShadow receiveShadow />
+      <mesh geometry={railGeo} material={railMat} />
+      <mesh geometry={postGeo} material={postMat} castShadow />
     </group>
   );
-};
+});
 
 // Coordinated University Campus Grounds, Archway, Quad, Walkways, Skybridge, Vehicles & Students
 export const AdamaUniversityCampusGrounds: React.FC<{
   windowEmissive: string;
   windowIntensity: number;
   cityPowered: boolean;
-}> = ({ windowEmissive, windowIntensity, cityPowered }) => {
+}> = React.memo(({ windowEmissive, windowIntensity, cityPowered }) => {
   const paverMat = useMemo(() => getPaverBlockMaterial(14, 10), []);
   const lawnMat = useMemo(() => getCompoundLawnMaterial(), []);
   const trimMat = useMemo(() => getConcreteTrimMaterial(), []);
@@ -451,7 +466,7 @@ export const AdamaUniversityCampusGrounds: React.FC<{
       ))}
     </group>
   );
-};
+});
 
 // Differentiated 6-Building University Campus Router
 export const AdamaUniversityBuildingModel: React.FC<{
@@ -459,7 +474,7 @@ export const AdamaUniversityBuildingModel: React.FC<{
   windowEmissive: string;
   windowIntensity: number;
   pvSiteTelemetry?: RooftopPvSiteTelemetry;
-}> = ({ spec, windowEmissive, windowIntensity, pvSiteTelemetry }) => {
+}> = React.memo(({ spec, windowEmissive, windowIntensity, pvSiteTelemetry }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial(spec.wallColor), [spec.wallColor]);
   const accentMat = useMemo(() => getStuccoMaterial(spec.accentColor), [spec.accentColor]);
   const trimMat = useMemo(() => getConcreteTrimMaterial(), []);
@@ -887,4 +902,4 @@ export const AdamaUniversityBuildingModel: React.FC<{
       <ConventionalMeterBox position={[bodyW / 2 + 0.06, 1.4, -0.4]} rotationY={Math.PI / 2} />
     </group>
   );
-};
+});

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   DistributedPvStepSummary,
   RooftopPvSiteTelemetry,
@@ -15,6 +16,8 @@ import {
 } from '../../engine/urbanCityLayout';
 import { generateCatenaryPoints } from '../../engine/spatialLayout';
 import {
+  getCachedBasicMaterial,
+  getCachedStandardMaterial,
   getCompoundLawnMaterial,
   getConcreteTrimMaterial,
   getCopperMaterial,
@@ -29,6 +32,12 @@ import {
   getTransformerTankMaterial,
   getWoodPoleMaterial,
 } from './proceduralMaterials';
+import {
+  GeometryPart,
+  getSharedBoxGeometry,
+  getSharedCylinderGeometry,
+  mergeStaticParts,
+} from './sharedPrimitives';
 import {
   CompoundWallWithGate,
   ConventionalMeterBox,
@@ -59,37 +68,33 @@ export const CompositeParkedCar: React.FC<{
   rotationY?: number;
   color?: string;
   isPickup?: boolean;
-}> = ({ position, rotationY = 0, color = '#CBD5E1', isPickup = false }) => (
-  <group position={position} rotation={[0, rotationY, 0]}>
-    {/* Lower chassis body */}
-    <mesh position={[0, 0.48, 0]} castShadow>
-      <boxGeometry args={[3.9, 0.56, 1.68]} />
-      <meshStandardMaterial color={color} roughness={0.36} metalness={0.42} />
-    </mesh>
-    {/* Cabin / Greenhouse */}
-    <mesh position={[isPickup ? 0.35 : -0.15, 0.96, 0]} castShadow>
-      <boxGeometry args={[isPickup ? 1.75 : 2.2, 0.52, 1.48]} />
-      <meshStandardMaterial color={color} roughness={0.38} metalness={0.38} />
-    </mesh>
-    {/* Tinted windshield & side windows */}
-    <mesh position={[isPickup ? 0.35 : -0.15, 0.98, 0]}>
-      <boxGeometry args={[isPickup ? 1.8 : 2.26, 0.36, 1.52]} />
-      <meshStandardMaterial color="#1E293B" roughness={0.14} metalness={0.55} />
-    </mesh>
-    {/* 4 Tires */}
-    {[
-      [-1.18, 0.28, 0.78],
-      [-1.18, 0.28, -0.78],
-      [1.18, 0.28, 0.78],
-      [1.18, 0.28, -0.78],
-    ].map(([wx, wy, wz], i) => (
-      <mesh key={i} position={[wx, wy, wz]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-        <cylinderGeometry args={[0.28, 0.28, 0.22, 10]} />
-        <meshStandardMaterial color="#111827" roughness={0.85} />
-      </mesh>
-    ))}
-  </group>
-);
+}> = React.memo(({ position, rotationY = 0, color = '#CBD5E1', isPickup = false }) => {
+  const chassisGeo = getSharedBoxGeometry(3.9, 0.56, 1.68);
+  const cabinGeo = getSharedBoxGeometry(isPickup ? 1.75 : 2.2, 0.52, 1.48);
+  const glassGeo = getSharedBoxGeometry(isPickup ? 1.8 : 2.26, 0.36, 1.52);
+  const tireGeo = getSharedCylinderGeometry(0.28, 0.28, 0.22, 8);
+
+  const bodyMat = getCachedStandardMaterial(`car_body_${color}`, { color, roughness: 0.36, metalness: 0.42 });
+  const cabinMat = getCachedStandardMaterial(`car_cabin_${color}`, { color, roughness: 0.38, metalness: 0.38 });
+  const glassMat = getCachedStandardMaterial('car_glass', { color: '#1E293B', roughness: 0.14, metalness: 0.55 });
+  const tireMat = getCachedStandardMaterial('car_tire', { color: '#111827', roughness: 0.85 });
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, 0.48, 0]} geometry={chassisGeo} material={bodyMat} castShadow />
+      <mesh position={[isPickup ? 0.35 : -0.15, 0.96, 0]} geometry={cabinGeo} material={cabinMat} />
+      <mesh position={[isPickup ? 0.35 : -0.15, 0.98, 0]} geometry={glassGeo} material={glassMat} />
+      {[
+        [-1.18, 0.28, 0.78],
+        [-1.18, 0.28, -0.78],
+        [1.18, 0.28, 0.78],
+        [1.18, 0.28, -0.78],
+      ].map(([wx, wy, wz], i) => (
+        <mesh key={i} position={[wx, wy, wz]} rotation={[Math.PI / 2, 0, 0]} geometry={tireGeo} material={tireMat} />
+      ))}
+    </group>
+  );
+});
 
 // 1. G+5 and G+6 Modern Ethiopian Urban Apartments
 const ApartmentBuildingModel: React.FC<{
@@ -1131,7 +1136,7 @@ export const EthiopianUrbanDistricts: React.FC<{
   lightDimFactor?: number;
   visible: boolean;
   distributedPv?: DistributedPvStepSummary;
-}> = ({ selectedId, onSelect, gridOnline, isNight, lightDimFactor, visible, distributedPv }) => {
+}> = React.memo(({ selectedId, onSelect, gridOnline, isNight, lightDimFactor, visible, distributedPv }) => {
   if (!visible) return null;
 
   // Surrounding city loses power on grid outage (conventional grid has NO islanding backup)
@@ -1323,29 +1328,7 @@ export const EthiopianUrbanDistricts: React.FC<{
       })}
     </group>
   );
-};
-
-// Lightweight tube helper for conventional grid spans
-const ConvSpanWire: React.FC<{
-  points: [number, number, number][];
-  radius: number;
-  color: string;
-  metalness: number;
-  roughness: number;
-}> = ({ points, radius, color, metalness, roughness }) => {
-  const geo = useMemo(() => {
-    const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
-    return new THREE.TubeGeometry(curve, 8, radius, 4, false);
-  }, [points, radius]);
-
-  useEffect(() => () => geo.dispose(), [geo]);
-
-  return (
-    <mesh geometry={geo}>
-      <meshStandardMaterial color={color} metalness={metalness} roughness={roughness} />
-    </mesh>
-  );
-};
+});
 
 // 6. Conventional City Overhead 11 kV / 0.4 kV Poles, Pole Transformers & Conductors
 export const ConventionalCityGridModel: React.FC<{
@@ -1353,49 +1336,144 @@ export const ConventionalCityGridModel: React.FC<{
   onSelect: (id: string) => void;
   gridOnline: boolean;
   visible: boolean;
-}> = ({ selectedId, onSelect, gridOnline, visible }) => {
+}> = React.memo(({ selectedId, onSelect, gridOnline, visible }) => {
   const concreteMat = useMemo(() => getSpunConcretePoleMaterial(), []);
   const woodMat = useMemo(() => getWoodPoleMaterial(), []);
   const steelMat = useMemo(() => getGalvanizedSteelMaterial(), []);
   const porcelainMat = useMemo(() => getPorcelainInsulatorMaterial(), []);
   const tankMat = useMemo(() => getTransformerTankMaterial(), []);
 
+  const mvWireMat = getCachedStandardMaterial(
+    gridOnline ? 'conv_mv_wire_on' : 'conv_mv_wire_off',
+    { color: gridOnline ? '#AEB8C4' : '#64748B', metalness: 0.72, roughness: 0.34 }
+  );
+  const lvWireMat = getCachedStandardMaterial(
+    gridOnline ? 'conv_lv_wire_on' : 'conv_lv_wire_off',
+    { color: gridOnline ? '#232933' : '#475569', metalness: 0.25, roughness: 0.7 }
+  );
+
+  // Batch all static conventional MV/LV poles & crossarms + catenary spans into 6 draw calls
+  const {
+    mvPolesGeo,
+    lvPolesGeo,
+    poleSteelGeo,
+    poleInsulatorGeo,
+    mvWiresGeo,
+    lvWiresGeo,
+  } = useMemo(() => {
+    const mvPoleParts: GeometryPart[] = [];
+    const lvPoleParts: GeometryPart[] = [];
+    const steelParts: GeometryPart[] = [];
+    const insParts: GeometryPart[] = [];
+
+    for (const p of CONVENTIONAL_POLES) {
+      const isMv = p.kind === 'mv_conv_pole';
+      const poleH = isMv ? 8.6 : 6.2;
+      const [px, py, pz] = p.position;
+      const ry = p.rotationY;
+
+      if (isMv) {
+        mvPoleParts.push({
+          cylinder: [0.11, 0.17, poleH, 7],
+          position: [px, py + poleH / 2, pz],
+          rotation: [0, ry, 0],
+        });
+        steelParts.push({
+          box: [2.1, 0.12, 0.12],
+          position: [px, py + 7.85, pz],
+          rotation: [0, ry, 0],
+        });
+        for (const ix of [-0.78, 0, 0.78]) {
+          insParts.push({
+            cylinder: [0.04, 0.05, 0.24, 6],
+            position: [px + Math.cos(ry) * ix, py + 8.02, pz - Math.sin(ry) * ix],
+            rotation: [0, ry, 0],
+          });
+        }
+      } else {
+        lvPoleParts.push({
+          cylinder: [0.085, 0.125, poleH, 7],
+          position: [px, py + poleH / 2, pz],
+          rotation: [0, ry, 0],
+        });
+        steelParts.push({
+          box: [0.07, 0.72, 0.09],
+          position: [px + Math.sin(ry) * 0.13, py + 5.2, pz + Math.cos(ry) * 0.13],
+          rotation: [0, ry, 0],
+        });
+      }
+    }
+
+    const mvWireParts: THREE.BufferGeometry[] = [];
+    const lvWireParts: THREE.BufferGeometry[] = [];
+
+    for (const sp of CONVENTIONAL_SPANS) {
+      const yFrom = sp.circuitKind === 'mv_3phase' ? 8.14 : 5.35;
+      const yTo = sp.circuitKind === 'mv_3phase' ? 8.14 : sp.circuitKind === 'lv_4wire' ? 5.35 : 3.4;
+      const offsets = sp.circuitKind === 'mv_3phase' ? [-0.78, 0, 0.78] : [0];
+      const rad = sp.circuitKind === 'mv_3phase' ? 0.017 : sp.circuitKind === 'lv_4wire' ? 0.012 : 0.008;
+
+      for (const off of offsets) {
+        const fx = sp.fromPos[0] + Math.cos(sp.fromRotY) * off;
+        const fz = sp.fromPos[2] - Math.sin(sp.fromRotY) * off;
+        const tx = sp.toPos[0] + Math.cos(sp.toRotY) * off;
+        const tz = sp.toPos[2] - Math.sin(sp.toRotY) * off;
+        const pts = generateCatenaryPoints([fx, yFrom, fz], [tx, yTo, tz], sp.sagM, 6);
+        const curve = new THREE.CatmullRomCurve3(pts.map((pt) => new THREE.Vector3(pt[0], pt[1], pt[2])));
+        const tube = new THREE.TubeGeometry(curve, 8, rad, 4, false);
+        if (sp.circuitKind === 'mv_3phase') {
+          mvWireParts.push(tube);
+        } else {
+          lvWireParts.push(tube);
+        }
+      }
+    }
+
+    const mergedMvWires =
+      mvWireParts.length > 0 ? mergeGeometries(mvWireParts, false) ?? new THREE.BufferGeometry() : new THREE.BufferGeometry();
+    const mergedLvWires =
+      lvWireParts.length > 0 ? mergeGeometries(lvWireParts, false) ?? new THREE.BufferGeometry() : new THREE.BufferGeometry();
+    for (const g of mvWireParts) g.dispose();
+    for (const g of lvWireParts) g.dispose();
+
+    return {
+      mvPolesGeo: mergeStaticParts(mvPoleParts),
+      lvPolesGeo: mergeStaticParts(lvPoleParts),
+      poleSteelGeo: mergeStaticParts(steelParts),
+      poleInsulatorGeo: mergeStaticParts(insParts),
+      mvWiresGeo: mergedMvWires,
+      lvWiresGeo: mergedLvWires,
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      mvPolesGeo.dispose();
+      lvPolesGeo.dispose();
+      poleSteelGeo.dispose();
+      poleInsulatorGeo.dispose();
+      mvWiresGeo.dispose();
+      lvWiresGeo.dispose();
+    };
+  }, [mvPolesGeo, lvPolesGeo, poleSteelGeo, poleInsulatorGeo, mvWiresGeo, lvWiresGeo]);
+
   if (!visible) return null;
+
+  const txPoleGeo = getSharedCylinderGeometry(0.12, 0.17, 8.6, 8);
+  const txPlatGeo = getSharedBoxGeometry(2.0, 0.14, 0.55);
+  const txArmGeo = getSharedBoxGeometry(2.2, 0.12, 0.12);
+  const txTankGeo = getSharedBoxGeometry(1.15, 1.35, 0.9);
+  const txBushGeo = getSharedCylinderGeometry(0.045, 0.06, 0.38, 6);
+  const txHitGeo = getSharedBoxGeometry(1.9, 0.5, 1.2);
+  const txHitMat = getCachedBasicMaterial('conv_tx_hit', { transparent: true, opacity: 0, depthWrite: false });
 
   return (
     <group>
-      {/* Conventional MV & LV Poles */}
-      {CONVENTIONAL_POLES.map((p) => {
-        const isMv = p.kind === 'mv_conv_pole';
-        const poleH = isMv ? 8.6 : 6.2;
-        return (
-          <group key={p.id} position={p.position} rotation={[0, p.rotationY, 0]}>
-            <mesh position={[0, poleH / 2, 0]} castShadow>
-              <cylinderGeometry args={[isMv ? 0.11 : 0.085, isMv ? 0.17 : 0.125, poleH, 7]} />
-              <primitive object={isMv ? concreteMat : woodMat} attach="material" />
-            </mesh>
-            {isMv ? (
-              <>
-                <mesh position={[0, 7.85, 0]} castShadow>
-                  <boxGeometry args={[2.1, 0.12, 0.12]} />
-                  <primitive object={steelMat} attach="material" />
-                </mesh>
-                {[-0.78, 0, 0.78].map((ix, i) => (
-                  <mesh key={i} position={[ix, 8.02, 0]}>
-                    <cylinderGeometry args={[0.04, 0.05, 0.24, 8]} />
-                    <primitive object={porcelainMat} attach="material" />
-                  </mesh>
-                ))}
-              </>
-            ) : (
-              <mesh position={[0, 5.2, 0.13]}>
-                <boxGeometry args={[0.07, 0.72, 0.09]} />
-                <primitive object={steelMat} attach="material" />
-              </mesh>
-            )}
-          </group>
-        );
-      })}
+      {/* Batched Conventional MV & LV Poles, Cross-Arms & Insulators */}
+      <mesh geometry={mvPolesGeo} material={concreteMat} castShadow />
+      <mesh geometry={lvPolesGeo} material={woodMat} castShadow />
+      <mesh geometry={poleSteelGeo} material={steelMat} />
+      <mesh geometry={poleInsulatorGeo} material={porcelainMat} />
 
       {/* Conventional Pole-Mounted 11/0.4 kV Distribution Transformers */}
       {CONVENTIONAL_TRANSFORMERS.map((tx: ConventionalTransformerSpec) => {
@@ -1424,73 +1502,25 @@ export const ConventionalCityGridModel: React.FC<{
               </mesh>
             )}
             {[-0.72, 0.72].map((px, i) => (
-              <mesh key={i} position={[px, 4.3, 0]} castShadow>
-                <cylinderGeometry args={[0.12, 0.17, 8.6, 8]} />
-                <primitive object={concreteMat} attach="material" />
-              </mesh>
+              <mesh key={i} position={[px, 4.3, 0]} geometry={txPoleGeo} material={concreteMat} castShadow />
             ))}
-            <mesh position={[0, 3.6, 0]} castShadow>
-              <boxGeometry args={[2.0, 0.14, 0.55]} />
-              <primitive object={steelMat} attach="material" />
-            </mesh>
-            <mesh position={[0, 7.85, 0]} castShadow>
-              <boxGeometry args={[2.2, 0.12, 0.12]} />
-              <primitive object={steelMat} attach="material" />
-            </mesh>
-            <mesh position={[0, 4.45, 0]} castShadow>
-              <boxGeometry args={[1.15, 1.35, 0.9]} />
-              <primitive object={tankMat} attach="material" />
-            </mesh>
+            <mesh position={[0, 3.6, 0]} geometry={txPlatGeo} material={steelMat} />
+            <mesh position={[0, 7.85, 0]} geometry={txArmGeo} material={steelMat} />
+            <mesh position={[0, 4.45, 0]} geometry={txTankGeo} material={tankMat} castShadow />
             {[-0.32, 0, 0.32].map((bx, i) => (
-              <mesh key={i} position={[bx, 5.28, 0]}>
-                <cylinderGeometry args={[0.045, 0.06, 0.38, 8]} />
-                <primitive object={porcelainMat} attach="material" />
-              </mesh>
+              <mesh key={i} position={[bx, 5.28, 0]} geometry={txBushGeo} material={porcelainMat} />
             ))}
-            <mesh position={[0, 4.4, 0.7]}>
-              <boxGeometry args={[1.9, 0.5, 1.2]} />
-              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-            </mesh>
+            <mesh position={[0, 4.4, 0.7]} geometry={txHitGeo} material={txHitMat} />
           </group>
         );
       })}
 
-      {/* Conventional Conductors (3-phase bare MV + 4-wire LV + building drops; dim when grid offline) */}
-      {CONVENTIONAL_SPANS.map((sp) => {
-        const yFrom = sp.circuitKind === 'mv_3phase' ? 8.14 : 5.35;
-        const yTo = sp.circuitKind === 'mv_3phase' ? 8.14 : sp.circuitKind === 'lv_4wire' ? 5.35 : 3.4;
-        const offsets = sp.circuitKind === 'mv_3phase' ? [-0.78, 0, 0.78] : [0];
-        const color =
-          sp.circuitKind === 'mv_3phase'
-            ? gridOnline
-              ? '#AEB8C4'
-              : '#64748B'
-            : gridOnline
-            ? '#232933'
-            : '#475569';
-        const rad = sp.circuitKind === 'mv_3phase' ? 0.017 : sp.circuitKind === 'lv_4wire' ? 0.012 : 0.008;
-
-        return offsets.map((off, oi) => {
-          const fx = sp.fromPos[0] + Math.cos(sp.fromRotY) * off;
-          const fz = sp.fromPos[2] - Math.sin(sp.fromRotY) * off;
-          const tx = sp.toPos[0] + Math.cos(sp.toRotY) * off;
-          const tz = sp.toPos[2] - Math.sin(sp.toRotY) * off;
-          const pts = generateCatenaryPoints([fx, yFrom, fz], [tx, yTo, tz], sp.sagM, 6);
-          return (
-            <ConvSpanWire
-              key={`${sp.id}_${oi}`}
-              points={pts}
-              radius={rad}
-              color={color}
-              metalness={sp.circuitKind === 'mv_3phase' ? 0.72 : 0.25}
-              roughness={sp.circuitKind === 'mv_3phase' ? 0.34 : 0.7}
-            />
-          );
-        });
-      })}
+      {/* Batched Conventional Conductors (3-phase bare MV + 4-wire LV + building drops) */}
+      <mesh geometry={mvWiresGeo} material={mvWireMat} />
+      <mesh geometry={lvWiresGeo} material={lvWireMat} />
     </group>
   );
-};
+});
 
 // 7. Point of Common Coupling (PCC · 11 kV Auto-Recloser & Metering Bay)
 export const PointOfCommonCouplingModel: React.FC<{
@@ -1498,7 +1528,7 @@ export const PointOfCommonCouplingModel: React.FC<{
   gridOnline: boolean;
   onSelect: (id: string) => void;
   visible: boolean;
-}> = ({ selected, gridOnline, onSelect, visible }) => {
+}> = React.memo(({ selected, gridOnline, onSelect, visible }) => {
   const steelMat = useMemo(() => getGalvanizedSteelMaterial(), []);
   const porcelainMat = useMemo(() => getPorcelainInsulatorMaterial(), []);
   const copperMat = useMemo(() => getCopperMaterial(), []);
@@ -1618,4 +1648,4 @@ export const PointOfCommonCouplingModel: React.FC<{
       </mesh>
     </group>
   );
-};
+});

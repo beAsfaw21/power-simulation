@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { SITE_DIMENSIONS, SITE_ROADS, terrainHeightAt } from '../../engine/spatialLayout';
 import { URBAN_BUILDINGS } from '../../engine/urbanCityLayout';
+import { UNIT_BOX_GEO } from './sharedPrimitives';
+import { getCachedStandardMaterial } from './proceduralMaterials';
 
 type OuterHomeArchetype =
   | 'detached_compound'
@@ -57,7 +59,8 @@ export const OuterAdamaNeighborhood: React.FC<{
   visible: boolean;
   cityPowered: boolean;
   lightDimFactor: number;
-}> = ({ visible, cityPowered, lightDimFactor }) => {
+  enableShadows?: boolean;
+}> = React.memo(({ visible, cityPowered, lightDimFactor, enableShadows = true }) => {
   const homes = useMemo<OuterHomeSpec[]>(() => {
     const result: OuterHomeSpec[] = [];
     const wallPalette = [
@@ -77,10 +80,8 @@ export const OuterAdamaNeighborhood: React.FC<{
     const rowMin = SITE_DIMENSIONS.hvCorridorCenterX - SITE_DIMENSIONS.hvRowHalfWidthM - 4;
     const rowMax = SITE_DIMENSIONS.hvCorridorCenterX + SITE_DIMENSIONS.hvRowHalfWidthM + 4;
 
-    // Structured outer grid blocks + semi-organic Rift-Valley hillside residential terraces
     const candidates: { x: number; z: number; rot: number; zoneBias: 'urban' | 'suburban' }[] = [];
 
-    // 1. Far West Outer Residential Sector (X in [-365 .. -282], Z in [-190 .. +185])
     for (let gx = -360; gx <= -284; gx += 22) {
       for (let gz = -182; gz <= 182; gz += 20) {
         if (Math.abs(gz) < 12 || Math.abs(gz + 156) < 10 || Math.abs(gz - 149) < 10) continue;
@@ -88,21 +89,18 @@ export const OuterAdamaNeighborhood: React.FC<{
       }
     }
 
-    // 2. South Outer Transit & Residential Belt (X in [-270 .. +290], Z in [208 .. 284])
     for (let gz = 208; gz <= 282; gz += 22) {
       for (let gx = -265; gx <= 285; gx += 22) {
         candidates.push({ x: gx, z: gz, rot: gz < 235 ? Math.PI : 0, zoneBias: gz < 238 ? 'urban' : 'suburban' });
       }
     }
 
-    // 3. North Outer Kebele & Foothill Terrace Homes (X in [-270 .. +330], Z in [-292 .. -226])
     for (let gz = -288; gz <= -228; gz += 22) {
       for (let gx = -265; gx <= 325; gx += 23) {
         candidates.push({ x: gx, z: gz, rot: 0, zoneBias: gz > -256 ? 'urban' : 'suburban' });
       }
     }
 
-    // 4. Far East Beyond Stadium & Park (X in [322 .. 392], Z in [-220 .. +185])
     for (let gx = 324; gx <= 390; gx += 22) {
       for (let gz = -215; gz <= 180; gz += 21) {
         if (Math.abs(gz) < 12 || Math.abs(gz + 156) < 10 || Math.abs(gz - 149) < 10) continue;
@@ -110,7 +108,6 @@ export const OuterAdamaNeighborhood: React.FC<{
       }
     }
 
-    // 5. Mid-North & West infill blocks (clear of schools, stadium, university, clinic, market, church)
     for (let gx = -196; gx <= -142; gx += 22) {
       for (let gz = -205; gz <= -168; gz += 20) {
         candidates.push({ x: gx, z: gz, rot: 0, zoneBias: 'suburban' });
@@ -131,15 +128,12 @@ export const OuterAdamaNeighborhood: React.FC<{
       const x = cand.x + (r1 - 0.5) * 4.5;
       const z = cand.z + (r2 - 0.5) * 4.0;
 
-      // Skip inner core microgrid + inner urban zone A-D
       if (Math.abs(x) < 200 && Math.abs(z) < 163) return;
-      // Keep HV corridor ROW clear
       if (x > rowMin && x < rowMax) return;
 
       const y = terrainHeightAt(x, z);
       if (y > 13.5) return;
 
-      // Check local terrain flatness across footprint so homes don't float on steep cliffs
       const yMax = Math.max(
         terrainHeightAt(x - 5, z - 5),
         terrainHeightAt(x + 5, z - 5),
@@ -154,7 +148,6 @@ export const OuterAdamaNeighborhood: React.FC<{
       );
       if (yMax - yMin > 2.2) return;
 
-      // Select architectural archetype based on location & deterministic variation
       let archetype: OuterHomeArchetype;
       if (cand.zoneBias === 'urban' && y < 1.2 && r3 > 0.78) {
         archetype = 'outer_apartment';
@@ -186,9 +179,9 @@ export const OuterAdamaNeighborhood: React.FC<{
           : 8.0 + r2 * 2.0;
       const h =
         archetype === 'outer_apartment'
-          ? 11.2 + Math.floor(r1 * 3) * 2.9 // G+3 to G+5
+          ? 11.2 + Math.floor(r1 * 3) * 2.9
           : archetype === 'modern_villa'
-          ? 6.4 + (r4 > 0.5 ? 2.8 : 0) // 2 or 3 storeys
+          ? 6.4 + (r4 > 0.5 ? 2.8 : 0)
           : archetype === 'townhouse_pair'
           ? 6.2 + (r2 > 0.6 ? 2.6 : 0)
           : archetype === 'traditional_2storey'
@@ -199,21 +192,18 @@ export const OuterAdamaNeighborhood: React.FC<{
       const checkW = w + (archetype !== 'outer_apartment' ? 3.5 : 1.0);
       const checkD = d + (archetype !== 'outer_apartment' ? 3.5 : 1.0);
 
-      // Clear of all SITE_ROADS
       for (const road of SITE_ROADS) {
         if (overlaps2D(x, z, checkW, checkD, road.x, road.z, road.width, road.length, 2.2)) {
           return;
         }
       }
 
-      // Clear of all named URBAN_BUILDINGS
       for (const b of URBAN_BUILDINGS) {
         if (overlaps2D(x, z, checkW, checkD, b.position[0], b.position[2], b.footprint[0], b.footprint[2], 3.2)) {
           return;
         }
       }
 
-      // Clear of previously placed outer homes
       for (const prev of result) {
         if (overlaps2D(x, z, checkW, checkD, prev.x, prev.z, prev.w + 2.5, prev.d + 2.5, 2.0)) {
           return;
@@ -241,6 +231,28 @@ export const OuterAdamaNeighborhood: React.FC<{
 
     return result;
   }, []);
+
+  const hipGeo = useMemo(() => new THREE.ConeGeometry(0.74, 0.9, 4), []);
+  const gableGeo = useMemo(() => new THREE.CylinderGeometry(0.02, 0.72, 0.95, 4), []);
+  const tankGeo = useMemo(() => new THREE.CylinderGeometry(0.45, 0.45, 0.9, 8), []);
+
+  useEffect(() => {
+    return () => {
+      hipGeo.dispose();
+      gableGeo.dispose();
+      tankGeo.dispose();
+    };
+  }, [hipGeo, gableGeo, tankGeo]);
+
+  const plinthMat = useMemo(() => getCachedStandardMaterial('outer_plinth', { color: '#6B7280', roughness: 0.92 }), []);
+  const whiteStuccoMat = useMemo(() => getCachedStandardMaterial('outer_stucco', { color: '#FFFFFF', roughness: 0.86 }), []);
+  const wingMat = useMemo(() => getCachedStandardMaterial('outer_wing', { color: '#FFFFFF', roughness: 0.82 }), []);
+  const roofMat = useMemo(() => getCachedStandardMaterial('outer_roof', { color: '#FFFFFF', roughness: 0.68, metalness: 0.22 }), []);
+  const parapetMat = useMemo(() => getCachedStandardMaterial('outer_parapet', { color: '#FFFFFF', roughness: 0.78 }), []);
+  const courtyardMat = useMemo(() => getCachedStandardMaterial('outer_courtyard', { color: '#8A857C', roughness: 0.94 }), []);
+  const compoundMat = useMemo(() => getCachedStandardMaterial('outer_compound', { color: '#DED6C8', roughness: 0.9 }), []);
+  const gateMat = useMemo(() => getCachedStandardMaterial('outer_gate', { color: '#FFFFFF', roughness: 0.5, metalness: 0.45 }), []);
+  const tankMat = useMemo(() => getCachedStandardMaterial('outer_tank', { color: '#FFFFFF', roughness: 0.45 }), []);
 
   const wallRef = useRef<THREE.InstancedMesh>(null);
   const plinthRef = useRef<THREE.InstancedMesh>(null);
@@ -302,14 +314,12 @@ export const OuterAdamaNeighborhood: React.FC<{
       const cosR = Math.cos(b.rotY);
       const sinR = Math.sin(b.rotY);
 
-      // 1. Stone Masonry Plinth
       _dummy.rotation.set(0, b.rotY, 0);
       _dummy.position.set(b.x, b.y + 0.22, b.z);
       _dummy.scale.set(b.w + 0.35, 0.44, b.d + 0.35);
       _dummy.updateMatrix();
       plinthRef.current!.setMatrixAt(i, _dummy.matrix);
 
-      // 2. Main Structural Stucco Body
       _dummy.position.set(b.x, b.y + 0.44 + b.h / 2, b.z);
       _dummy.scale.set(b.w, b.h, b.d);
       _dummy.updateMatrix();
@@ -317,7 +327,6 @@ export const OuterAdamaNeighborhood: React.FC<{
       _color.set(b.wallColor);
       wallRef.current!.setColorAt(i, _color);
 
-      // 3. Projecting Porch / Balcony Accent Core
       const wingOffZ = b.d * 0.5 + 0.35;
       _dummy.position.set(b.x + sinR * wingOffZ, b.y + 0.44 + b.h * 0.48, b.z + cosR * wingOffZ);
       _dummy.scale.set(b.w * 0.34, b.h * 0.94, 1.05);
@@ -326,7 +335,6 @@ export const OuterAdamaNeighborhood: React.FC<{
       _color.set(b.accentColor);
       wingRef.current!.setColorAt(i, _color);
 
-      // 4. Roof Variants
       if (b.archetype === 'detached_compound' || b.archetype === 'traditional_2storey') {
         const roofH = 1.65;
         _dummy.rotation.set(0, b.rotY + Math.PI / 4, 0);
@@ -358,7 +366,6 @@ export const OuterAdamaNeighborhood: React.FC<{
         parapetIdx++;
       }
 
-      // 5. Framed Windows per floor (front & rear facade)
       const floors = Math.max(1, Math.round(b.h / 3.0));
       const fStep = b.h / floors;
       for (let fl = 0; fl < floors; fl++) {
@@ -377,26 +384,23 @@ export const OuterAdamaNeighborhood: React.FC<{
         });
       }
 
-      // 6. Compound Boundary Walls (4 opaque wall segments around open yard) & Metal Gates
       if (b.hasCompound) {
         const cw = b.w + 3.2;
         const cd = b.d + 3.4;
         const wallH = 1.48;
         const wallT = 0.24;
 
-        // Paved Courtyard Yard Floor
         _dummy.rotation.set(0, b.rotY, 0);
         _dummy.position.set(b.x, b.y + 0.06, b.z);
         _dummy.scale.set(cw, 0.12, cd);
         _dummy.updateMatrix();
         courtyardPadRef.current!.setMatrixAt(compIdx, _dummy.matrix);
 
-        // Front wall (with gate opening center -> split or offset behind gate) & Back, Left, Right walls
         const wallSegs: [number, number, number, number][] = [
-          [0, -cd * 0.5, cw, wallT], // Back wall
-          [-cw * 0.5, 0, wallT, cd], // Left wall
-          [cw * 0.5, 0, wallT, cd],  // Right wall
-          [-cw * 0.3, cd * 0.5, cw * 0.4, wallT], // Front left wall segment
+          [0, -cd * 0.5, cw, wallT],
+          [-cw * 0.5, 0, wallT, cd],
+          [cw * 0.5, 0, wallT, cd],
+          [-cw * 0.3, cd * 0.5, cw * 0.4, wallT],
         ];
         wallSegs.forEach(([lx, lz, sw, sd], si) => {
           _dummy.rotation.set(0, b.rotY, 0);
@@ -426,7 +430,6 @@ export const OuterAdamaNeighborhood: React.FC<{
         compIdx++;
       }
 
-      // 7. Rooftop Water Tank (Ethiopian Blue/Black Roto Tank)
       if (b.hasWaterTank) {
         _dummy.rotation.set(0, b.rotY, 0);
         const txOff = b.w * 0.24;
@@ -471,45 +474,44 @@ export const OuterAdamaNeighborhood: React.FC<{
 
   return (
     <group>
-      {/* Stone Masonry Plinths */}
-      <instancedMesh ref={plinthRef} args={[undefined, undefined, homes.length]} receiveShadow frustumCulled={false}>
-        <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color="#6B7280" roughness={0.92} />
-      </instancedMesh>
-
-      {/* Main Stucco Building Volumes */}
-      <instancedMesh ref={wallRef} args={[undefined, undefined, homes.length]} castShadow receiveShadow frustumCulled={false}>
-        <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color="#FFFFFF" roughness={0.86} />
-      </instancedMesh>
-
-      {/* Secondary Projecting Stair / Porch Accent Cores */}
-      <instancedMesh ref={wingRef} args={[undefined, undefined, homes.length]} castShadow frustumCulled={false}>
-        <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color="#FFFFFF" roughness={0.82} />
-      </instancedMesh>
-
-      {/* Hipped Qorqoro Corrugated Roofs */}
-      <instancedMesh ref={hipRoofRef} args={[undefined, undefined, Math.max(1, counts.hipList.length)]} castShadow frustumCulled={false}>
-        <coneGeometry args={[0.74, 0.9, 4]} />
-        <meshStandardMaterial color="#FFFFFF" roughness={0.68} metalness={0.22} />
-      </instancedMesh>
-
-      {/* Gable / Pitched Roofs for Townhouses */}
-      <instancedMesh ref={gableRoofRef} args={[undefined, undefined, Math.max(1, counts.gableList.length)]} castShadow frustumCulled={false}>
-        <cylinderGeometry args={[0.02, 0.72, 0.95, 4]} />
-        <meshStandardMaterial color="#FFFFFF" roughness={0.66} metalness={0.24} />
-      </instancedMesh>
-
-      {/* Parapet Concrete Roof Rims for Villas & Apartments */}
-      <instancedMesh ref={parapetRef} args={[undefined, undefined, Math.max(1, counts.parapetList.length)]} frustumCulled={false}>
-        <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color="#FFFFFF" roughness={0.78} />
-      </instancedMesh>
-
-      {/* Glazed Windows (Night-lit ONLY when conventional city grid is energized) */}
-      <instancedMesh ref={windowRef} args={[undefined, undefined, Math.max(1, counts.totalWindows)]} frustumCulled={false}>
-        <boxGeometry args={[1, 1, 1]} />
+      <instancedMesh
+        ref={plinthRef}
+        args={[UNIT_BOX_GEO, plinthMat, homes.length]}
+        receiveShadow={enableShadows}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={wallRef}
+        args={[UNIT_BOX_GEO, whiteStuccoMat, homes.length]}
+        castShadow={enableShadows}
+        receiveShadow={enableShadows}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={wingRef}
+        args={[UNIT_BOX_GEO, wingMat, homes.length]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={hipRoofRef}
+        args={[hipGeo, roofMat, Math.max(1, counts.hipList.length)]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={gableRoofRef}
+        args={[gableGeo, roofMat, Math.max(1, counts.gableList.length)]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={parapetRef}
+        args={[UNIT_BOX_GEO, parapetMat, Math.max(1, counts.parapetList.length)]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={windowRef}
+        args={[UNIT_BOX_GEO, undefined, Math.max(1, counts.totalWindows)]}
+        frustumCulled={false}
+      >
         <meshStandardMaterial
           color={winIntensity > 0.22 ? '#FDE68A' : '#0F172A'}
           emissive={cityPowered && lightDimFactor > 0.08 ? '#F59E0B' : '#000000'}
@@ -518,30 +520,28 @@ export const OuterAdamaNeighborhood: React.FC<{
           metalness={0.45}
         />
       </instancedMesh>
-
-      {/* Paved Residential Courtyard Pads */}
-      <instancedMesh ref={courtyardPadRef} args={[undefined, undefined, Math.max(1, counts.compoundList.length)]} receiveShadow frustumCulled={false}>
-        <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color="#8A857C" roughness={0.94} />
-      </instancedMesh>
-
-      {/* Opaque Compound Perimeter Walls */}
-      <instancedMesh ref={compoundRef} args={[undefined, undefined, Math.max(1, counts.compoundList.length * 4)]} castShadow receiveShadow frustumCulled={false}>
-        <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color="#DED6C8" roughness={0.9} />
-      </instancedMesh>
-
-      {/* Compound Metal Gates */}
-      <instancedMesh ref={gateRef} args={[undefined, undefined, Math.max(1, counts.compoundList.length)]} frustumCulled={false}>
-        <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color="#FFFFFF" roughness={0.5} metalness={0.45} />
-      </instancedMesh>
-
-      {/* Rooftop Water Tanks */}
-      <instancedMesh ref={tankRef} args={[undefined, undefined, Math.max(1, counts.tankList.length)]} frustumCulled={false}>
-        <cylinderGeometry args={[0.45, 0.45, 0.9, 10]} />
-        <meshStandardMaterial color="#FFFFFF" roughness={0.45} />
-      </instancedMesh>
+      <instancedMesh
+        ref={courtyardPadRef}
+        args={[UNIT_BOX_GEO, courtyardMat, Math.max(1, counts.compoundList.length)]}
+        receiveShadow={enableShadows}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={compoundRef}
+        args={[UNIT_BOX_GEO, compoundMat, Math.max(1, counts.compoundList.length * 4)]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={gateRef}
+        args={[UNIT_BOX_GEO, gateMat, Math.max(1, counts.compoundList.length)]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={tankRef}
+        args={[tankGeo, tankMat, Math.max(1, counts.tankList.length)]}
+        frustumCulled={false}
+      />
     </group>
   );
-};
+});
+

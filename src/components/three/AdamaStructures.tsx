@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import {
   AssetHourAllocation,
@@ -9,6 +9,8 @@ import {
 } from '../../types/microgrid';
 import { computeTransformerTelemetry } from '../../engine/networkTopology';
 import { computeSensorTelemetry } from '../../engine/sensorTelemetry';
+import { getCachedBasicMaterial } from './proceduralMaterials';
+import { UNIT_RING_32_GEO } from './sharedPrimitives';
 import {
   BessFacilityModel,
   ControlCentreModel,
@@ -130,7 +132,7 @@ function getAssetBadgeText(
   };
 }
 
-export const Asset3DModel: React.FC<Asset3DModelProps> = ({
+const Asset3DModelInner: React.FC<Asset3DModelProps> = ({
   asset,
   allAssets,
   allSteps,
@@ -204,13 +206,28 @@ export const Asset3DModel: React.FC<Asset3DModelProps> = ({
     !hiddenBuilding &&
     (asset.type !== 'sensor' || selected || hovered);
 
-  const labelTexture = useMemo(() => {
-    if (!shouldRenderLabel || typeof document === 'undefined') return null;
+  // Allocate ONE persistent CanvasTexture per asset label and repaint in-place only when text/state changes
+  const labelSurface = useMemo(() => {
+    if (typeof document === 'undefined') return null;
     const canvas = document.createElement('canvas');
     canvas.width = 320;
     canvas.height = 84;
-    const ctx = canvas.getContext('2d');
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return { canvas, tex };
+  }, []);
+
+  const lastPaintedKeyRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!shouldRenderLabel || !labelSurface) return;
+    const signature = `${selected ? 1 : 0}|${hovered ? 1 : 0}|${badge.title}|${badge.subtitle}|${badge.accent}`;
+    if (signature === lastPaintedKeyRef.current) return;
+    lastPaintedKeyRef.current = signature;
+
+    const ctx = labelSurface.canvas.getContext('2d');
     if (ctx) {
+      ctx.clearRect(0, 0, 320, 84);
       ctx.fillStyle = selected ? 'rgba(8, 47, 73, 0.94)' : 'rgba(11, 15, 23, 0.88)';
       ctx.strokeStyle = selected ? '#22D3EE' : hovered ? '#F59E0B' : badge.accent;
       ctx.lineWidth = selected ? 3.5 : 2;
@@ -228,16 +245,14 @@ export const Asset3DModel: React.FC<Asset3DModelProps> = ({
       ctx.font = 'bold 15px ui-monospace, monospace';
       ctx.fillText(badge.subtitle, 160, 62);
     }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-  }, [shouldRenderLabel, selected, hovered, badge]);
+    labelSurface.tex.needsUpdate = true;
+  }, [shouldRenderLabel, labelSurface, selected, hovered, badge]);
 
   useEffect(() => {
     return () => {
-      labelTexture?.dispose();
+      labelSurface?.tex.dispose();
     };
-  }, [labelTexture]);
+  }, [labelSurface]);
 
   if (hiddenBuilding) {
     return null;
@@ -255,6 +270,22 @@ export const Asset3DModel: React.FC<Asset3DModelProps> = ({
     : isDownstream
     ? '#10B981'
     : LAYER_CLASS_COLORS[asset.layerClass];
+
+  const ringOpacity = selected ? 0.95 : guidedHighlight ? 0.9 : hovered ? 0.8 : 0.55;
+  const ringMat = getCachedBasicMaterial(`ring_${ringColor}_${ringOpacity.toFixed(2)}`, {
+    color: ringColor,
+    transparent: true,
+    opacity: ringOpacity,
+    side: THREE.DoubleSide,
+  });
+  const guidedOuterRingMat = guidedHighlight
+    ? getCachedBasicMaterial('guided_outer_ring', {
+        color: '#38BDF8',
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+      })
+    : null;
 
   const showSelectionRing =
     selected || guidedHighlight || hovered || isUpstream || isDownstream || showProvenanceRings;
@@ -312,6 +343,7 @@ export const Asset3DModel: React.FC<Asset3DModelProps> = ({
             sensorKind={asset.sensorKind ?? 'smart_meter'}
             statusColor={sensorStatusColor}
             windSpeedMs={step.windSpeedMs}
+            isPlaying={isPlaying}
           />
         );
       case 'building':
@@ -400,38 +432,36 @@ export const Asset3DModel: React.FC<Asset3DModelProps> = ({
 
       {showSelectionRing && asset.type !== 'hv_transmission' && (
         <>
-          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.06, 0]}>
-            <ringGeometry args={[ringRadius * 0.94, ringRadius, 36]} />
-            <meshBasicMaterial
-              color={ringColor}
-              transparent
-              opacity={selected ? 0.95 : guidedHighlight ? 0.9 : hovered ? 0.8 : 0.55}
-              side={THREE.DoubleSide}
+          <mesh
+            geometry={UNIT_RING_32_GEO}
+            material={ringMat}
+            rotation={[-Math.PI / 2, 0, 0]}
+            position={[0, 0.06, 0]}
+            scale={[ringRadius, ringRadius, 1]}
+          />
+          {guidedHighlight && guidedOuterRingMat && (
+            <mesh
+              geometry={UNIT_RING_32_GEO}
+              material={guidedOuterRingMat}
+              rotation={[-Math.PI / 2, 0, 0]}
+              position={[0, 0.08, 0]}
+              scale={[ringRadius * 1.18, ringRadius * 1.18, 1]}
             />
-          </mesh>
-          {guidedHighlight && (
-            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.08, 0]}>
-              <ringGeometry args={[ringRadius * 1.12, ringRadius * 1.24, 36]} />
-              <meshBasicMaterial
-                color="#38BDF8"
-                transparent
-                opacity={0.78}
-                side={THREE.DoubleSide}
-              />
-            </mesh>
           )}
         </>
       )}
 
-      {shouldRenderLabel && labelTexture && (
+      {shouldRenderLabel && labelSurface && (
         <sprite
           position={[0, labelHeight, 0]}
           scale={asset.type === 'sensor' ? [5.4, 1.45, 1] : [8.6, 2.25, 1]}
           renderOrder={12}
         >
-          <spriteMaterial map={labelTexture} transparent depthTest={false} />
+          <spriteMaterial map={labelSurface.tex} transparent depthTest={false} />
         </sprite>
       )}
     </group>
   );
 };
+
+export const Asset3DModel = React.memo(Asset3DModelInner);

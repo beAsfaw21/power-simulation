@@ -356,34 +356,50 @@ export default function App() {
     }
   }, [horizonSeconds, simSeconds]);
 
-  // Single centralized simulation clock loop (real-time scaled 0.5x..600x + midnight date rollover)
+  // Single centralized simulation clock loop (pauses cleanly when tab is hidden; throttled HUD commits)
   useEffect(() => {
     if (!isPlaying) return;
     let rafId = 0;
     let lastTs = performance.now();
     let lastCommitTs = lastTs;
     let accumSimSec = simSecondsRef.current;
+    let isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+
+    const onVisibilityChange = () => {
+      isHidden = document.visibilityState === 'hidden';
+      if (!isHidden) {
+        lastTs = performance.now();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
 
     const tick = (now: number) => {
-      const dtRealSec = Math.min(0.25, Math.max(0, (now - lastTs) / 1000));
-      lastTs = now;
-      accumSimSec += dtRealSec * speedMult;
+      if (!isHidden) {
+        const dtRealSec = Math.min(0.25, Math.max(0, (now - lastTs) / 1000));
+        lastTs = now;
+        accumSimSec += dtRealSec * speedMult;
 
-      if (accumSimSec >= horizonSeconds) {
-        const rolledCycles = Math.floor(accumSimSec / horizonSeconds);
-        const daysToAdd = rolledCycles * Math.max(1, Math.round(horizonSeconds / 86400));
-        accumSimSec = accumSimSec % horizonSeconds;
-        setSimulationDate((prevDate) => {
-          const next = addDaysToDateIso(prevDate, daysToAdd);
-          setParams((p) => ({ ...p, simulationDate: next }));
-          return next;
-        });
-      }
+        if (accumSimSec >= horizonSeconds) {
+          const rolledCycles = Math.floor(accumSimSec / horizonSeconds);
+          const daysToAdd = rolledCycles * Math.max(1, Math.round(horizonSeconds / 86400));
+          accumSimSec = accumSimSec % horizonSeconds;
+          setSimulationDate((prevDate) => {
+            const next = addDaysToDateIso(prevDate, daysToAdd);
+            setParams((p) => ({ ...p, simulationDate: next }));
+            return next;
+          });
+        }
 
-      // Commit at ~16 Hz (60 ms) for silky HH:MM:SS HUD + smooth 3D sun progression without React overload
-      if (now - lastCommitTs >= 60) {
-        lastCommitTs = now;
-        setSimSeconds(accumSimSec);
+        // Commit at ~5.5 Hz (180 ms) to cut full-app React reconciliation while keeping HUD clock responsive
+        if (now - lastCommitTs >= 180) {
+          lastCommitTs = now;
+          simSecondsRef.current = accumSimSec;
+          setSimSeconds(accumSimSec);
+        }
+      } else {
+        lastTs = now;
       }
 
       rafId = window.requestAnimationFrame(tick);
@@ -391,6 +407,9 @@ export default function App() {
 
     rafId = window.requestAnimationFrame(tick);
     return () => {
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       window.cancelAnimationFrame(rafId);
       setSimSeconds(accumSimSec % horizonSeconds);
     };
@@ -611,33 +630,48 @@ export default function App() {
     let lastCommitTs = lastTs;
     let accumElapsed = experience.elapsedStepSec;
     const duration = activeExperienceStep.durationSec;
+    let isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+
+    const onVisibilityChange = () => {
+      isHidden = document.visibilityState === 'hidden';
+      if (!isHidden) {
+        lastTs = performance.now();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
 
     const tick = (now: number) => {
-      const dt = Math.min(0.25, Math.max(0, (now - lastTs) / 1000));
-      lastTs = now;
-      accumElapsed += dt * experience.speed;
+      if (!isHidden) {
+        const dt = Math.min(0.25, Math.max(0, (now - lastTs) / 1000));
+        lastTs = now;
+        accumElapsed += dt * experience.speed;
 
-      if (accumElapsed >= duration) {
-        const isLast = experience.stepIndex >= activeExperienceSteps.length - 1;
-        if (isLast) {
-          setSimSeconds(activeExperienceStep.simEndSeconds);
-          setExperience((prev) =>
-            prev ? { ...prev, elapsedStepSec: duration, isPlaying: false } : null
-          );
+        if (accumElapsed >= duration) {
+          const isLast = experience.stepIndex >= activeExperienceSteps.length - 1;
+          if (isLast) {
+            setSimSeconds(activeExperienceStep.simEndSeconds);
+            setExperience((prev) =>
+              prev ? { ...prev, elapsedStepSec: duration, isPlaying: false } : null
+            );
+            return;
+          }
+          jumpExperienceStep(experience.stepIndex + 1, true);
           return;
         }
-        jumpExperienceStep(experience.stepIndex + 1, true);
-        return;
-      }
 
-      if (now - lastCommitTs >= 60) {
-        lastCommitTs = now;
-        const frac = Math.max(0, Math.min(1, accumElapsed / duration));
-        const interpSimSec =
-          activeExperienceStep.simStartSeconds +
-          (activeExperienceStep.simEndSeconds - activeExperienceStep.simStartSeconds) * frac;
-        setSimSeconds(interpSimSec);
-        setExperience((prev) => (prev ? { ...prev, elapsedStepSec: accumElapsed } : null));
+        if (now - lastCommitTs >= 150) {
+          lastCommitTs = now;
+          const frac = Math.max(0, Math.min(1, accumElapsed / duration));
+          const interpSimSec =
+            activeExperienceStep.simStartSeconds +
+            (activeExperienceStep.simEndSeconds - activeExperienceStep.simStartSeconds) * frac;
+          setSimSeconds(interpSimSec);
+          setExperience((prev) => (prev ? { ...prev, elapsedStepSec: accumElapsed } : null));
+        }
+      } else {
+        lastTs = now;
       }
 
       rafId = window.requestAnimationFrame(tick);
@@ -645,6 +679,9 @@ export default function App() {
 
     rafId = window.requestAnimationFrame(tick);
     return () => {
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       window.cancelAnimationFrame(rafId);
     };
   }, [

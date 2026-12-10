@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import type { InstantWeatherState, SolarGeometry } from '../../types/microgrid';
+import { UNIT_BOX_GEO } from './sharedPrimitives';
 
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
@@ -11,26 +12,29 @@ interface WeatherEffects3DProps {
   weather: InstantWeatherState;
   isPlaying: boolean;
   speedMult: number;
-  isSoftwareGl: boolean;
   visible: boolean;
+  starCount?: number;
+  cloudCount?: number;
+  maxRainCount?: number;
   onLightningFlash?: (intensity: number) => void;
 }
 
-export const WeatherEffects3D: React.FC<WeatherEffects3DProps> = ({
+const WeatherEffects3DInner: React.FC<WeatherEffects3DProps> = ({
   solar,
   weather,
   isPlaying,
   speedMult,
-  isSoftwareGl,
   visible,
+  starCount = 300,
+  cloudCount = 22,
+  maxRainCount = 200,
   onLightningFlash,
 }) => {
   // 1. Night Starfield Dome
   const starGeo = useMemo(() => {
-    const count = isSoftwareGl ? 240 : 620;
+    const count = Math.max(40, starCount);
     const positions = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
-      // Deterministic golden-angle hemisphere distribution above horizon
       const u = ((i * 0.61803398875) % 1);
       const v = (i + 0.5) / count;
       const theta = u * Math.PI * 2;
@@ -43,7 +47,7 @@ export const WeatherEffects3D: React.FC<WeatherEffects3DProps> = ({
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     return geo;
-  }, [isSoftwareGl]);
+  }, [starCount]);
 
   const starMat = useMemo(
     () =>
@@ -58,10 +62,12 @@ export const WeatherEffects3D: React.FC<WeatherEffects3DProps> = ({
     []
   );
 
-  useEffect(() => {
+  const showStars = useMemo(() => {
     const nightWeight = Math.max(0, 1 - solar.daylightFactor * 1.15);
     const cloudMask = Math.max(0, 1 - weather.cloudCoverPct / 90);
-    starMat.opacity = nightWeight * cloudMask * 0.88;
+    const op = nightWeight * cloudMask * 0.88;
+    starMat.opacity = op;
+    return op > 0.02;
   }, [solar.daylightFactor, weather.cloudCoverPct, starMat]);
 
   useEffect(() => {
@@ -72,22 +78,22 @@ export const WeatherEffects3D: React.FC<WeatherEffects3DProps> = ({
   }, [starGeo, starMat]);
 
   // 2. Drifting Procedural Cloud Deck (Instanced puffs)
-  const cloudCount = 34;
   const cloudMeshRef = useRef<THREE.InstancedMesh>(null);
   const cloudSeeds = useMemo(
     () =>
-      Array.from({ length: cloudCount }, (_, i) => ({
+      Array.from({ length: Math.max(1, cloudCount) }, (_, i) => ({
         x: ((i * 73) % 440) - 220,
         y: 84 + (i % 5) * 6.5,
         z: ((i * 109) % 380) - 190,
         sx: 16 + (i % 4) * 7,
         sy: 3.4 + (i % 3) * 1.3,
         sz: 12 + ((i + 2) % 4) * 5,
-        threshold: (i / cloudCount) * 95,
+        threshold: (i / Math.max(1, cloudCount)) * 95,
       })),
-    []
+    [cloudCount]
   );
 
+  const cloudGeo = useMemo(() => new THREE.DodecahedronGeometry(1, 1), []);
   const cloudMat = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
@@ -103,9 +109,10 @@ export const WeatherEffects3D: React.FC<WeatherEffects3DProps> = ({
 
   useEffect(() => {
     return () => {
+      cloudGeo.dispose();
       cloudMat.dispose();
     };
-  }, [cloudMat]);
+  }, [cloudGeo, cloudMat]);
 
   useEffect(() => {
     const isStorm = weather.condition === 'thunderstorm' || weather.condition === 'heavy_rain';
@@ -124,8 +131,9 @@ export const WeatherEffects3D: React.FC<WeatherEffects3DProps> = ({
     cloudMat.opacity = Math.min(0.88, 0.12 + (weather.cloudCoverPct / 100) * 0.76);
   }, [weather.condition, weather.cloudCoverPct, solar.daylightFactor, solar.twilightFactor, cloudMat]);
 
-  // 3. Rainfall Streaks (Instanced thin angled rain streaks)
-  const rainCount = isSoftwareGl ? 140 : 380;
+  // 3. Rainfall Streaks (Only mounted & updated when rain is active)
+  const rainActive = weather.rainfallMmPerHr > 0.25 && maxRainCount > 0;
+  const rainCount = Math.max(1, maxRainCount);
   const rainRef = useRef<THREE.InstancedMesh>(null);
   const rainDrops = useMemo(
     () =>
@@ -164,15 +172,10 @@ export const WeatherEffects3D: React.FC<WeatherEffects3DProps> = ({
     const windVz = Math.cos(windRad) * Math.max(1.2, weather.windSpeedMs * 0.85);
 
     if (cloudMeshRef.current) {
-      cloudSeeds.forEach((c, i) => {
-        const show = weather.cloudCoverPct >= c.threshold;
-        if (!show) {
-          _dummy.position.set(0, -500, 0);
-          _dummy.scale.set(0.01, 0.01, 0.01);
-          _dummy.updateMatrix();
-          cloudMeshRef.current!.setMatrixAt(i, _dummy.matrix);
-          return;
-        }
+      let activeClouds = 0;
+      for (let i = 0; i < cloudSeeds.length; i++) {
+        const c = cloudSeeds[i];
+        if (weather.cloudCoverPct < c.threshold) continue;
         const spanX = 460;
         const spanZ = 400;
         const cx = ((((c.x + t * windVx * 0.65) + spanX / 2) % spanX) + spanX) % spanX - spanX / 2;
@@ -182,28 +185,22 @@ export const WeatherEffects3D: React.FC<WeatherEffects3DProps> = ({
         _dummy.position.set(cx, c.y, cz);
         _dummy.scale.set(c.sx * coverBoost, c.sy * coverBoost, c.sz * coverBoost);
         _dummy.updateMatrix();
-        cloudMeshRef.current!.setMatrixAt(i, _dummy.matrix);
-      });
+        cloudMeshRef.current.setMatrixAt(activeClouds++, _dummy.matrix);
+      }
+      cloudMeshRef.current.count = activeClouds;
       cloudMeshRef.current.instanceMatrix.needsUpdate = true;
     }
 
-    if (rainRef.current) {
-      const rainActive = weather.rainfallMmPerHr > 0.25;
-      const activeCount = rainActive
-        ? Math.min(rainCount, Math.max(35, Math.round((weather.rainfallMmPerHr / 35) * rainCount)))
-        : 0;
+    if (rainRef.current && rainActive) {
+      const activeCount = Math.min(
+        rainCount,
+        Math.max(30, Math.round((weather.rainfallMmPerHr / 35) * rainCount))
+      );
       const slantX = clampVal(-Math.sin(windRad) * weather.windSpeedMs * 0.025, -0.35, 0.35);
       const slantZ = clampVal(Math.cos(windRad) * weather.windSpeedMs * 0.025, -0.35, 0.35);
       rainMat.opacity = Math.min(0.68, 0.22 + (weather.rainfallMmPerHr / 35) * 0.44);
 
-      for (let i = 0; i < rainCount; i++) {
-        if (i >= activeCount) {
-          _dummy.position.set(0, -500, 0);
-          _dummy.scale.set(0.001, 0.001, 0.001);
-          _dummy.updateMatrix();
-          rainRef.current.setMatrixAt(i, _dummy.matrix);
-          continue;
-        }
+      for (let i = 0; i < activeCount; i++) {
         const d = rainDrops[i];
         const fallH = 74;
         const py = (((d.y - t * d.speed) % fallH) + fallH) % fallH;
@@ -215,6 +212,7 @@ export const WeatherEffects3D: React.FC<WeatherEffects3DProps> = ({
         _dummy.updateMatrix();
         rainRef.current.setMatrixAt(i, _dummy.matrix);
       }
+      rainRef.current.count = activeCount;
       rainRef.current.instanceMatrix.needsUpdate = true;
     }
   };
@@ -222,18 +220,25 @@ export const WeatherEffects3D: React.FC<WeatherEffects3DProps> = ({
   useEffect(() => {
     updateCloudsAndRain(timeRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [weather.cloudCoverPct, weather.rainfallMmPerHr, weather.windDirectionDeg, weather.windSpeedMs]);
+  }, [weather.cloudCoverPct, weather.rainfallMmPerHr, weather.windDirectionDeg, weather.windSpeedMs, cloudSeeds, rainDrops]);
 
   useFrame((_, delta) => {
     if (!visible) return;
+    // Skip continuous matrix writes when scene is paused unless rain is actively falling
+    if (!isPlaying && !rainActive) {
+      if (flashRef.current > 0 && onLightningFlash) {
+        flashRef.current = 0;
+        onLightningFlash(0);
+      }
+      return;
+    }
     const dt = Math.min(delta, 0.05);
-    const visualRate = isPlaying ? Math.min(3.5, 0.8 + Math.log10(Math.max(1, speedMult)) * 0.9) : 0.35;
+    const visualRate = isPlaying ? Math.min(3.5, 0.8 + Math.log10(Math.max(1, speedMult)) * 0.9) : 0.45;
     timeRef.current += dt * visualRate;
     updateCloudsAndRain(timeRef.current);
 
     if (onLightningFlash) {
-      if (weather.condition === 'thunderstorm') {
-        // Periodic storm lightning pulse every ~4.5s
+      if (isPlaying && weather.condition === 'thunderstorm') {
         const cycle = (timeRef.current * 0.42) % 3.7;
         const flash =
           cycle < 0.08
@@ -261,39 +266,33 @@ export const WeatherEffects3D: React.FC<WeatherEffects3DProps> = ({
 
   return (
     <group>
-      {/* Night Starfield */}
-      <points geometry={starGeo} material={starMat} frustumCulled={false} />
+      {showStars && <points geometry={starGeo} material={starMat} frustumCulled={false} />}
 
-      {/* Moonlight Disc */}
       {moonOpacity > 0.04 && (
         <mesh position={[moonX, moonY, moonZ]} frustumCulled={false}>
-          <sphereGeometry args={[7.2, 16, 16]} />
+          <sphereGeometry args={[7.2, 12, 12]} />
           <meshBasicMaterial color="#E2E8F0" transparent opacity={moonOpacity} />
         </mesh>
       )}
 
-      {/* Drifting Cloud Layer */}
       <instancedMesh
         ref={cloudMeshRef}
-        args={[undefined, undefined, cloudCount]}
-        material={cloudMat}
+        args={[cloudGeo, cloudMat, cloudSeeds.length]}
         frustumCulled={false}
-      >
-        <dodecahedronGeometry args={[1, 1]} />
-      </instancedMesh>
+      />
 
-      {/* Dynamic Rainfall Streaks */}
-      <instancedMesh
-        ref={rainRef}
-        args={[undefined, undefined, rainCount]}
-        material={rainMat}
-        frustumCulled={false}
-      >
-        <boxGeometry args={[1, 1, 1]} />
-      </instancedMesh>
+      {rainActive && (
+        <instancedMesh
+          ref={rainRef}
+          args={[UNIT_BOX_GEO, rainMat, rainCount]}
+          frustumCulled={false}
+        />
+      )}
     </group>
   );
 };
+
+export const WeatherEffects3D = React.memo(WeatherEffects3DInner);
 
 function clampVal(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));

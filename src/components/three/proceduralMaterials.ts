@@ -13,6 +13,8 @@ function makeCanvas(width: number, height: number): [HTMLCanvasElement, CanvasRe
   return [canvas, ctx];
 }
 
+let currentAnisotropyCap = 4;
+
 function configureTexture(
   canvas: HTMLCanvasElement,
   isColor: boolean,
@@ -24,13 +26,34 @@ function configureTexture(
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  tex.anisotropy = 4;
+  tex.anisotropy = currentAnisotropyCap;
   tex.needsUpdate = true;
   return tex;
 }
 
-const materialCache = new Map<string, THREE.MeshStandardMaterial>();
+const materialCache = new Map<string, THREE.Material>();
 const textureCache = new Map<string, THREE.CanvasTexture>();
+const canvasCache = new Map<string, HTMLCanvasElement>();
+
+export function setMaterialAnisotropyCap(anisotropy: number): void {
+  const clamped = Math.max(1, Math.min(8, Math.round(anisotropy)));
+  if (clamped === currentAnisotropyCap) return;
+  currentAnisotropyCap = clamped;
+  textureCache.forEach((tex) => {
+    if (tex.anisotropy !== clamped) {
+      tex.anisotropy = clamped;
+      tex.needsUpdate = true;
+    }
+  });
+}
+
+function cachedCanvas(key: string, builder: () => HTMLCanvasElement): HTMLCanvasElement {
+  const existing = canvasCache.get(key);
+  if (existing) return existing;
+  const created = builder();
+  canvasCache.set(key, created);
+  return created;
+}
 
 function cachedTexture(key: string, builder: () => THREE.CanvasTexture): THREE.CanvasTexture {
   const existing = textureCache.get(key);
@@ -40,12 +63,26 @@ function cachedTexture(key: string, builder: () => THREE.CanvasTexture): THREE.C
   return created;
 }
 
-function cachedMaterial(key: string, builder: () => THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+function cachedMaterial<T extends THREE.Material>(key: string, builder: () => T): T {
   const existing = materialCache.get(key);
-  if (existing) return existing;
+  if (existing) return existing as T;
   const created = builder();
   materialCache.set(key, created);
   return created;
+}
+
+export function getCachedStandardMaterial(
+  key: string,
+  params: THREE.MeshStandardMaterialParameters
+): THREE.MeshStandardMaterial {
+  return cachedMaterial(`std_${key}`, () => new THREE.MeshStandardMaterial(params));
+}
+
+export function getCachedBasicMaterial(
+  key: string,
+  params: THREE.MeshBasicMaterialParameters
+): THREE.MeshBasicMaterial {
+  return cachedMaterial(`basic_${key}`, () => new THREE.MeshBasicMaterial(params));
 }
 
 export function getLateriteSoilMaterial(): THREE.MeshStandardMaterial {
@@ -116,7 +153,7 @@ export function getLateriteSoilMaterial(): THREE.MeshStandardMaterial {
 
 export function getAsphaltMaterial(repeatX = 18, repeatY = 2): THREE.MeshStandardMaterial {
   return cachedMaterial(`asphalt_v2_${repeatX}_${repeatY}`, () => {
-    const map = cachedTexture(`asphalt_albedo_v2_${repeatX}_${repeatY}`, () => {
+    const baseAlbedo = cachedCanvas('asphalt_base_albedo_v2', () => {
       const [c, ctx] = makeCanvas(256, 256);
       ctx.fillStyle = '#2A2F38';
       ctx.fillRect(0, 0, 256, 256);
@@ -127,16 +164,15 @@ export function getAsphaltMaterial(repeatX = 18, repeatY = 2): THREE.MeshStandar
         ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
         ctx.fillRect(x, y, 2, 2);
       }
-      // Tire wear tracks + fine laterite dust at road shoulders
       ctx.fillStyle = 'rgba(20, 24, 30, 0.22)';
       ctx.fillRect(0, 62, 256, 36);
       ctx.fillRect(0, 158, 256, 36);
       ctx.fillStyle = 'rgba(136, 110, 80, 0.16)';
       ctx.fillRect(0, 0, 256, 18);
       ctx.fillRect(0, 238, 256, 18);
-      return configureTexture(c, true, repeatX, repeatY);
+      return c;
     });
-    const bumpMap = cachedTexture(`asphalt_bump_v2_${repeatX}_${repeatY}`, () => {
+    const baseBump = cachedCanvas('asphalt_base_bump_v2', () => {
       const [c, ctx] = makeCanvas(256, 256);
       ctx.fillStyle = '#808080';
       ctx.fillRect(0, 0, 256, 256);
@@ -147,8 +183,14 @@ export function getAsphaltMaterial(repeatX = 18, repeatY = 2): THREE.MeshStandar
         ctx.fillStyle = `rgb(${v},${v},${v})`;
         ctx.fillRect(x, y, 2, 2);
       }
-      return configureTexture(c, false, repeatX, repeatY);
+      return c;
     });
+    const map = cachedTexture(`asphalt_albedo_v2_${repeatX}_${repeatY}`, () =>
+      configureTexture(baseAlbedo, true, repeatX, repeatY)
+    );
+    const bumpMap = cachedTexture(`asphalt_bump_v2_${repeatX}_${repeatY}`, () =>
+      configureTexture(baseBump, false, repeatX, repeatY)
+    );
     return new THREE.MeshStandardMaterial({
       map,
       bumpMap,
@@ -162,7 +204,7 @@ export function getAsphaltMaterial(repeatX = 18, repeatY = 2): THREE.MeshStandar
 // Ethiopian Urban Basalt Cobblestone (Kobelstone) street texture
 export function getCobblestoneRoadMaterial(repeatX = 16, repeatY = 2): THREE.MeshStandardMaterial {
   return cachedMaterial(`cobble_${repeatX}_${repeatY}`, () => {
-    const map = cachedTexture(`cobble_albedo_${repeatX}_${repeatY}`, () => {
+    const baseAlbedo = cachedCanvas('cobble_base_albedo_v2', () => {
       const [c, ctx] = makeCanvas(256, 256);
       ctx.fillStyle = '#524E4A';
       ctx.fillRect(0, 0, 256, 256);
@@ -178,9 +220,9 @@ export function getCobblestoneRoadMaterial(repeatX = 16, repeatY = 2): THREE.Mes
           ctx.fillRect(col * w + offset + 1.5, r * h + 1.5, w - 3, h - 3);
         }
       }
-      return configureTexture(c, true, repeatX, repeatY);
+      return c;
     });
-    const bumpMap = cachedTexture(`cobble_bump_${repeatX}_${repeatY}`, () => {
+    const baseBump = cachedCanvas('cobble_base_bump_v2', () => {
       const [c, ctx] = makeCanvas(256, 256);
       ctx.fillStyle = '#404040';
       ctx.fillRect(0, 0, 256, 256);
@@ -196,8 +238,14 @@ export function getCobblestoneRoadMaterial(repeatX = 16, repeatY = 2): THREE.Mes
           ctx.fillRect(col * w + offset + 2, r * h + 2, w - 4, h - 4);
         }
       }
-      return configureTexture(c, false, repeatX, repeatY);
+      return c;
     });
+    const map = cachedTexture(`cobble_albedo_${repeatX}_${repeatY}`, () =>
+      configureTexture(baseAlbedo, true, repeatX, repeatY)
+    );
+    const bumpMap = cachedTexture(`cobble_bump_${repeatX}_${repeatY}`, () =>
+      configureTexture(baseBump, false, repeatX, repeatY)
+    );
     return new THREE.MeshStandardMaterial({
       map,
       bumpMap,
@@ -676,7 +724,7 @@ export function drawScadaWallCanvas(
 
 export function getPaverBlockMaterial(repeatX = 4, repeatY = 3): THREE.MeshStandardMaterial {
   return cachedMaterial(`paver_block_${repeatX}_${repeatY}`, () => {
-    const map = cachedTexture(`paver_block_map_${repeatX}_${repeatY}`, () => {
+    const baseCanvas = cachedCanvas('paver_base_albedo_v1', () => {
       const [c, ctx] = makeCanvas(256, 256);
       ctx.fillStyle = '#78716C';
       ctx.fillRect(0, 0, 256, 256);
@@ -693,8 +741,11 @@ export function getPaverBlockMaterial(repeatX = 4, repeatY = 3): THREE.MeshStand
           ctx.fillRect(col * w + off + 1.5, r * h + 1.5, w - 3, h - 3);
         }
       }
-      return configureTexture(c, true, repeatX, repeatY);
+      return c;
     });
+    const map = cachedTexture(`paver_block_map_${repeatX}_${repeatY}`, () =>
+      configureTexture(baseCanvas, true, repeatX, repeatY)
+    );
     return new THREE.MeshStandardMaterial({
       map,
       roughness: 0.9,

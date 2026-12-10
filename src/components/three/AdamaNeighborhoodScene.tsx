@@ -5,6 +5,14 @@ import { Line, OrbitControls } from '@react-three/drei';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import {
+  Compass,
+  Layers,
+  RotateCcw,
+  SlidersHorizontal,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import { DEFAULT_SIMULATION_PARAMS } from '../../data/adamaDefaults';
 import { computeSolarGeometry, computeWeatherForTime } from '../../engine/astronomyAndWeather';
 import { getConnectedAssetIds } from '../../engine/networkTopology';
@@ -22,6 +30,15 @@ import {
   SimulationParams,
   SolarGeometry,
 } from '../../types/microgrid';
+import {
+  GRAPHICS_QUALITY_PRESETS,
+  GraphicsQualityConfig,
+  GraphicsQualityPreset,
+  detectDefaultGraphicsQuality,
+  loadSavedGraphicsQuality,
+  saveGraphicsQuality,
+} from '../../utils/graphicsQuality';
+import { setMaterialAnisotropyCap } from './proceduralMaterials';
 import { AdamaEnvironment } from './AdamaEnvironment';
 import { Asset3DModel, LAYER_CLASS_COLORS } from './AdamaStructures';
 import { OverheadDistributionNetwork } from './ElectricalEquipment';
@@ -112,6 +129,31 @@ const CAMERA_MODES: Record<
   underground: { pos: [-58, 58, 92], target: [-18, -1, 10], label: 'Underground' },
 };
 
+const CAMERA_VIEW_GROUPS: { title: string; modes: CameraModeId[] }[] = [
+  {
+    title: 'Overview & Streets',
+    modes: ['aerial', 'city_overview', 'overview', 'topdown', 'street'],
+  },
+  {
+    title: 'Districts & Campus',
+    modes: ['apartments', 'real_estate', 'stadium', 'university', 'uni_ground'],
+  },
+  {
+    title: 'Power, Microgrid & Grid',
+    modes: [
+      'solar_closeup',
+      'pcc',
+      'transmission',
+      'substation',
+      'pole_tx',
+      'electrical',
+      'renewables',
+      'ai_control',
+      'underground',
+    ],
+  },
+];
+
 const detectSoftwareWebGL = (): boolean => {
   if (typeof document === 'undefined') return false;
   try {
@@ -151,6 +193,7 @@ const SceneEnvironmentAndRig: React.FC<{
   weather: InstantWeatherState;
   cloudCoverPct: number;
   isSoftwareGl: boolean;
+  qualityConfig: GraphicsQualityConfig;
   cameraMode: CameraModeId;
   modeVersion: number;
   isPlaying: boolean;
@@ -163,12 +206,14 @@ const SceneEnvironmentAndRig: React.FC<{
     smoothLambda?: number;
   } | null;
   guidedActive: boolean;
+  cameraActionsRef: React.MutableRefObject<{ zoomIn: () => void; zoomOut: () => void } | null>;
 }> = ({
   step,
   solar,
   weather,
   cloudCoverPct,
   isSoftwareGl,
+  qualityConfig,
   cameraMode,
   modeVersion,
   isPlaying,
@@ -176,6 +221,7 @@ const SceneEnvironmentAndRig: React.FC<{
   lightningFlash,
   customFocusPose,
   guidedActive,
+  cameraActionsRef,
 }) => {
   const { gl, scene, camera, invalidate } = useThree();
   const controlsRef = useRef<OrbitControlsImpl>(null);
@@ -189,6 +235,9 @@ const SceneEnvironmentAndRig: React.FC<{
     target: [number, number, number];
   } | null>(null);
   const wasGuidedRef = useRef(false);
+  const [isPageHidden, setIsPageHidden] = useState(
+    () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+  );
 
   // RoomEnvironment PMREM IBL
   useEffect(() => {
@@ -259,16 +308,72 @@ const SceneEnvironmentAndRig: React.FC<{
     };
   }, [invalidate]);
 
-  // Software WebGL redraw pacing
+  // Track tab visibility so WebGL demand-rendering idles completely when hidden
   useEffect(() => {
-    if (!isSoftwareGl) return;
+    if (typeof document === 'undefined') return;
+    const onVisibilityChange = () => {
+      const hidden = document.visibilityState === 'hidden';
+      setIsPageHidden(hidden);
+      if (!hidden) {
+        invalidate();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [invalidate]);
+
+  // Expose smooth camera zoom controls to UI toolbar
+  useEffect(() => {
+    const zoomBy = (factor: number) => {
+      const controls = controlsRef.current;
+      if (!controls) return;
+      transitioningRef.current = false;
+      const offset = camera.position.clone().sub(controls.target);
+      const currentDist = offset.length();
+      const minD = controls.minDistance || 1;
+      const maxD = controls.maxDistance || 560;
+      const nextDist = Math.max(minD, Math.min(maxD, currentDist * factor));
+      if (currentDist > 0.001) {
+        offset.multiplyScalar(nextDist / currentDist);
+        camera.position.copy(controls.target).add(offset);
+        controls.update();
+        invalidate();
+      }
+    };
+    cameraActionsRef.current = {
+      zoomIn: () => zoomBy(0.76),
+      zoomOut: () => zoomBy(1.3),
+    };
+    return () => {
+      cameraActionsRef.current = null;
+    };
+  }, [camera, cameraActionsRef, invalidate]);
+
+  // Adaptive demand-rendering invalidation loop: ticks only during active animation or rain/lightning
+  useEffect(() => {
+    if (isPageHidden) return;
     invalidate();
-    const intervalMs = isPlaying ? 150 : 650;
+    const needsAnimationLoop =
+      isPlaying || weather.rainfallMmPerHr > 0.25 || lightningFlash > 0.01;
+    if (!needsAnimationLoop) return;
+    const activeFps = Math.min(qualityConfig.maxActiveFps, isSoftwareGl ? 10 : 60);
+    const intervalMs = Math.max(16, Math.round(1000 / Math.max(1, activeFps)));
     const timer = window.setInterval(() => {
       invalidate();
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [isSoftwareGl, isPlaying, invalidate, step.hourIndex]);
+  }, [
+    isPageHidden,
+    isPlaying,
+    isSoftwareGl,
+    qualityConfig.maxActiveFps,
+    weather.rainfallMmPerHr,
+    weather.cloudCoverPct,
+    solar.elevationDeg,
+    lightningFlash,
+    step.hourIndex,
+    invalidate,
+  ]);
 
   // Capture camera pose before guided/cinematic mode and smoothly restore upon exit
   useEffect(() => {
@@ -456,12 +561,16 @@ const SceneEnvironmentAndRig: React.FC<{
         position={mainLightPos}
         intensity={mainLightIntensity}
         color={mainLightColorHex}
-        castShadow={!isSoftwareGl}
-        shadow-mapSize={isSoftwareGl ? [512, 512] : [2048, 2048]}
-        shadow-camera-left={-165}
-        shadow-camera-right={165}
-        shadow-camera-top={165}
-        shadow-camera-bottom={-165}
+        castShadow={!isSoftwareGl && qualityConfig.shadowsEnabled}
+        shadow-mapSize={
+          isSoftwareGl
+            ? [512, 512]
+            : [qualityConfig.shadowMapSize, qualityConfig.shadowMapSize]
+        }
+        shadow-camera-left={-qualityConfig.shadowFrustumHalf}
+        shadow-camera-right={qualityConfig.shadowFrustumHalf}
+        shadow-camera-top={qualityConfig.shadowFrustumHalf}
+        shadow-camera-bottom={-qualityConfig.shadowFrustumHalf}
         shadow-camera-far={440}
         shadow-bias={-0.0004}
       />
@@ -686,6 +795,18 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
   guidedOverlay = null,
 }) => {
   const isSoftwareGl = useMemo(() => detectSoftwareWebGL(), []);
+  const [qualityPreset, setQualityPreset] = useState<GraphicsQualityPreset>(
+    () => loadSavedGraphicsQuality() ?? detectDefaultGraphicsQuality(isSoftwareGl)
+  );
+  const qualityConfig = GRAPHICS_QUALITY_PRESETS[qualityPreset];
+  const [showViewsPanel, setShowViewsPanel] = useState(false);
+  const cameraActionsRef = useRef<{ zoomIn: () => void; zoomOut: () => void } | null>(null);
+
+  useEffect(() => {
+    saveGraphicsQuality(qualityPreset);
+    setMaterialAnisotropyCap(qualityConfig.anisotropy);
+  }, [qualityPreset, qualityConfig.anisotropy]);
+
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [showLabels, setShowLabels] = useState(true);
   const [showProvenanceRings, setShowProvenanceRings] = useState(false);
@@ -833,6 +954,15 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
     }
   };
 
+  const handleResetView = () => {
+    setCameraMode('aerial');
+    setModeVersion((v) => v + 1);
+    setShowBuildings(true);
+    setShowTerrain(true);
+    setMeasureMode(false);
+    setMeasurePoints([]);
+  };
+
   const handleSceneMeasureClick = (e: ThreeEvent<MouseEvent>) => {
     if (!measureMode) return;
     e.stopPropagation();
@@ -859,12 +989,12 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
     <div className="relative w-full h-full min-h-[260px] bg-[#070B14] select-none" data-testid="three-viewport-container">
       <WebGLErrorBoundary>
         <Canvas
-          frameloop={isSoftwareGl ? 'demand' : 'always'}
-          dpr={isSoftwareGl ? 1 : [1, 2]}
-          shadows={!isSoftwareGl}
+          frameloop="demand"
+          dpr={isSoftwareGl ? 1 : [1, qualityConfig.dprCap]}
+          shadows={!isSoftwareGl && qualityConfig.shadowsEnabled}
           camera={{ position: CAMERA_MODES.aerial.pos, fov: 45, near: 0.5, far: 1650 }}
           gl={{
-            antialias: !isSoftwareGl,
+            antialias: !isSoftwareGl && qualityConfig.antialias,
             powerPreference: 'high-performance',
             toneMapping: THREE.ACESFilmicToneMapping,
             toneMappingExposure: 1.05,
@@ -886,6 +1016,7 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
             weather={weather}
             cloudCoverPct={cloudCoverPct}
             isSoftwareGl={isSoftwareGl}
+            qualityConfig={qualityConfig}
             cameraMode={cameraMode}
             modeVersion={modeVersion}
             isPlaying={effectiveIsPlaying}
@@ -893,6 +1024,7 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
             lightningFlash={lightningFlash}
             customFocusPose={customFocusPose}
             guidedActive={guidedActive}
+            cameraActionsRef={cameraActionsRef}
           />
 
           <WeatherEffects3D
@@ -900,8 +1032,10 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
             weather={weather}
             isPlaying={effectiveIsPlaying}
             speedMult={speedMult}
-            isSoftwareGl={isSoftwareGl}
             visible={!undergroundView}
+            starCount={qualityConfig.starCount}
+            cloudCount={qualityConfig.cloudCount}
+            maxRainCount={qualityConfig.maxRainCount}
             onLightningFlash={setLightningFlash}
           />
 
@@ -922,6 +1056,7 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
               undergroundView={undergroundView}
               showBuildings={showBuildings}
               showTerrain={showTerrain}
+              qualityConfig={qualityConfig}
             />
 
             <EthiopianUrbanDistricts
@@ -1015,6 +1150,7 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
                 speedMult={speedMult}
                 floodActive={floodActive}
                 isPlaying={effectiveIsPlaying}
+                particlesPerTrack={qualityConfig.flowParticlesPerTrack}
               />
             )}
           </group>
@@ -1025,157 +1161,267 @@ export const AdamaNeighborhoodScene: React.FC<AdamaNeighborhoodSceneProps> = ({
 
       {!guidedActive && (
         <>
-          {/* Top-Left Camera Modes & Layer Visibility Toolbar (2 crisp rows, zero clutter) */}
-      <div className="absolute top-3 left-3 right-3 sm:right-auto z-10 flex flex-col gap-1 bg-[#0B0F17]/95 border border-slate-800 rounded-md px-2 py-1.5 max-w-[calc(100%-1.5rem)]">
-        <div className="flex flex-wrap items-center gap-0.5">
-          {(Object.keys(CAMERA_MODES) as CameraModeId[]).map((modeKey) => (
-            <button
-              key={modeKey}
-              type="button"
-              onClick={() => handleModeClick(modeKey)}
-              className={`px-1.5 py-0.5 text-[10px] font-medium rounded transition-colors whitespace-nowrap ${
-                cameraMode === modeKey
-                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
-                  : 'text-slate-300 hover:bg-slate-800 border border-transparent'
-              }`}
-            >
-              {CAMERA_MODES[modeKey].label}
-            </button>
-          ))}
-        </div>
-        <div className="flex flex-wrap items-center gap-1 border-t border-slate-800/80 pt-1">
-          <button
-            type="button"
-            aria-pressed={showBuildings}
-            title={showBuildings ? 'Hide Buildings' : 'Show Buildings'}
-            onClick={() => setShowBuildings((v) => !v)}
-            className={`px-1.5 py-0.5 text-[10px] font-medium rounded border whitespace-nowrap ${
-              showBuildings
-                ? 'bg-slate-800 text-slate-100 border-slate-700'
-                : 'bg-amber-500/15 text-amber-300 border-amber-500/40 line-through'
-            }`}
-          >
-            Bldgs
-          </button>
-          <button
-            type="button"
-            aria-pressed={showTerrain}
-            title={showTerrain ? 'Hide Terrain' : 'Show Terrain'}
-            onClick={() => setShowTerrain((v) => !v)}
-            className={`px-1.5 py-0.5 text-[10px] font-medium rounded border whitespace-nowrap ${
-              showTerrain
-                ? 'bg-slate-800 text-slate-100 border-slate-700'
-                : 'bg-amber-500/15 text-amber-300 border-amber-500/40 line-through'
-            }`}
-          >
-            Terrain
-          </button>
-          <button
-            type="button"
-            aria-pressed={showFlows}
-            title={showFlows ? 'Hide Energy Flow Pulses' : 'Show Energy Flow Pulses'}
-            onClick={() => setShowFlows((v) => !v)}
-            className={`px-1.5 py-0.5 text-[10px] font-medium rounded border whitespace-nowrap ${
-              showFlows
-                ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40'
-                : 'text-slate-400 border-transparent hover:text-slate-200'
-            }`}
-          >
-            Flows
-          </button>
-          <button
-            type="button"
-            aria-pressed={showCommsNetwork}
-            title={showCommsNetwork ? 'Hide SCADA Communication Links' : 'Show SCADA Communication Links'}
-            onClick={() => setShowCommsNetwork((v) => !v)}
-            className={`px-1.5 py-0.5 text-[10px] font-medium rounded border whitespace-nowrap ${
-              showCommsNetwork
-                ? 'bg-purple-500/20 text-purple-200 border-purple-500/40'
-                : 'text-slate-400 border-transparent hover:text-slate-200 line-through'
-            }`}
-          >
-            Comms
-          </button>
-          <button
-            type="button"
-            aria-pressed={showLabels}
-            title={showLabels ? 'Hide 3D Labels' : 'Show 3D Labels'}
-            onClick={() => setShowLabels((v) => !v)}
-            className={`px-1.5 py-0.5 text-[10px] font-medium rounded border whitespace-nowrap ${
-              showLabels
-                ? 'bg-slate-800 text-slate-100 border-slate-700'
-                : 'text-slate-400 border-transparent hover:text-slate-200 line-through'
-            }`}
-          >
-            Labels
-          </button>
-          <button
-            type="button"
-            aria-pressed={showProvenanceRings}
-            title={showProvenanceRings ? 'Hide Provenance Rings' : 'Show Provenance Rings'}
-            onClick={() => setShowProvenanceRings((v) => !v)}
-            className={`px-1.5 py-0.5 text-[10px] font-medium rounded border whitespace-nowrap ${
-              showProvenanceRings
-                ? 'bg-slate-800 text-slate-100 border-slate-700'
-                : 'text-slate-400 border-transparent hover:text-slate-200 line-through'
-            }`}
-          >
-            Rings
-          </button>
-          {onUpdateParams && (
-            <button
-              type="button"
-              aria-pressed={topologyMode === 'ring'}
-              title="Toggle 11 kV Distribution Feeder Topology (Radial vs Ring Backup)"
-              onClick={() =>
-                onUpdateParams({
-                  distributionTopology: topologyMode === 'ring' ? 'radial' : 'ring',
-                })
-              }
-              className={`px-1.5 py-0.5 text-[10px] font-medium rounded border whitespace-nowrap ${
-                topologyMode === 'ring'
-                  ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40'
-                  : 'bg-slate-800 text-slate-200 border-slate-700'
-              }`}
-            >
-              {topologyMode === 'ring' ? 'Ring Backup' : 'Radial 11kV'}
-            </button>
-          )}
-          <button
-            type="button"
-            aria-pressed={measureMode}
-            title="Measure 3D Distance Between Two Points"
-            onClick={() => {
-              setMeasureMode((v) => !v);
-              setMeasurePoints([]);
-            }}
-            className={`px-1.5 py-0.5 text-[10px] font-medium rounded border whitespace-nowrap ${
-              measureMode
-                ? 'bg-amber-500/20 text-amber-200 border-amber-500/50'
-                : 'text-slate-300 border-transparent hover:bg-slate-800'
-            }`}
-          >
-            {measureMode ? 'Measure (2 pts)' : 'Measure'}
-          </button>
-        </div>
-      </div>
+          {/* Compact 3D Viewport Control Dock + Collapsible Views & Layers Panel */}
+          <div className="absolute top-3 left-3 right-3 sm:right-auto z-10 flex flex-col gap-1.5 max-w-[calc(100%-1.5rem)]">
+            <div className="flex flex-wrap items-center gap-1 bg-[#0B0F17]/95 backdrop-blur-sm border border-slate-800 rounded-lg px-2 py-1.5 shadow-lg">
+              <button
+                type="button"
+                onClick={() => handleModeClick('aerial')}
+                title="Jump to Wide Aerial Overview"
+                className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border whitespace-nowrap shrink-0 transition-colors ${
+                  cameraMode === 'aerial'
+                    ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40'
+                    : 'text-slate-200 border-transparent hover:bg-slate-800'
+                }`}
+              >
+                <Compass className="w-3.5 h-3.5" />
+                <span>Overview</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleResetView}
+                title="Reset Camera View & Measurement"
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-transparent text-slate-300 hover:bg-slate-800 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset</span>
+              </button>
 
-      {/* Contextual Hint for Street Walk or Measurement */}
-      {(cameraMode === 'street' || measureMode) && (
-        <div className="absolute top-[4.65rem] left-3 z-10 px-2.5 py-1 rounded bg-[#0B0F17]/95 border border-slate-700 text-[11px] text-cyan-200">
-          {measureMode
-            ? measurePoints.length === 0
-              ? 'Click start point in 3D scene to measure distance (m)'
-              : measurePoints.length === 1
-              ? 'Click end point to compute distance'
-              : `Measured ${Math.hypot(
-                  measurePoints[1][0] - measurePoints[0][0],
-                  measurePoints[1][1] - measurePoints[0][1],
-                  measurePoints[1][2] - measurePoints[0][2]
-                ).toFixed(1)} m · Click again to restart`
-            : 'Street-Level Exploration · Drag to look · Use WASD / Arrow keys to walk'}
-        </div>
-      )}
+              <div className="flex items-center border-l border-slate-800 pl-1 gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => cameraActionsRef.current?.zoomIn()}
+                  title="Zoom In"
+                  aria-label="Zoom In"
+                  className="p-1 text-slate-300 hover:text-white hover:bg-slate-800 rounded transition-colors shrink-0"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => cameraActionsRef.current?.zoomOut()}
+                  title="Zoom Out"
+                  aria-label="Zoom Out"
+                  className="p-1 text-slate-300 hover:text-white hover:bg-slate-800 rounded transition-colors shrink-0"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex items-center border-l border-slate-800 pl-1.5 gap-1">
+                <button
+                  type="button"
+                  aria-pressed={showFlows}
+                  title={showFlows ? 'Hide Energy Flow Pulses' : 'Show Energy Flow Pulses'}
+                  onClick={() => setShowFlows((v) => !v)}
+                  className={`px-2 py-1 text-[11px] font-medium rounded border whitespace-nowrap shrink-0 transition-colors ${
+                    showFlows
+                      ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40'
+                      : 'text-slate-400 border-transparent hover:bg-slate-800 hover:text-slate-200'
+                  }`}
+                >
+                  Flows
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={showLabels}
+                  title={showLabels ? 'Hide 3D Labels' : 'Show 3D Labels'}
+                  onClick={() => setShowLabels((v) => !v)}
+                  className={`px-2 py-1 text-[11px] font-medium rounded border whitespace-nowrap shrink-0 transition-colors ${
+                    showLabels
+                      ? 'bg-slate-800 text-slate-100 border-slate-700'
+                      : 'text-slate-400 border-transparent hover:bg-slate-800 hover:text-slate-200'
+                  }`}
+                >
+                  Labels
+                </button>
+              </div>
+
+              <div
+                className="flex items-center border-l border-slate-800 pl-1.5 gap-0.5"
+                title={qualityConfig.description}
+              >
+                <SlidersHorizontal className="w-3 h-3 text-slate-400 mr-0.5 hidden sm:block shrink-0" />
+                {(['performance', 'balanced', 'high'] as GraphicsQualityPreset[]).map((presetId) => {
+                  const cfg = GRAPHICS_QUALITY_PRESETS[presetId];
+                  const active = qualityPreset === presetId;
+                  return (
+                    <button
+                      key={presetId}
+                      type="button"
+                      aria-pressed={active}
+                      title={`${cfg.label}: ${cfg.description}`}
+                      onClick={() => setQualityPreset(presetId)}
+                      className={`px-1.5 py-0.5 text-[10px] font-medium rounded border whitespace-nowrap shrink-0 transition-colors ${
+                        active
+                          ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40'
+                          : 'text-slate-400 border-transparent hover:bg-slate-800 hover:text-slate-200'
+                      }`}
+                    >
+                      {cfg.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                aria-expanded={showViewsPanel}
+                onClick={() => setShowViewsPanel((v) => !v)}
+                title="Open Camera Presets & Scene Layers"
+                className={`inline-flex items-center gap-1.5 ml-auto sm:ml-0 px-2 py-1 text-[11px] font-medium rounded border whitespace-nowrap shrink-0 transition-colors ${
+                  showViewsPanel
+                    ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40'
+                    : 'bg-slate-800/80 text-slate-200 border-slate-700 hover:bg-slate-800'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Views & Layers</span>
+                <span className="text-[10px] text-cyan-300/90 hidden md:inline">
+                  · {CAMERA_MODES[cameraMode].label}
+                </span>
+              </button>
+            </div>
+
+            {showViewsPanel && (
+              <div className="bg-[#0B0F17]/95 backdrop-blur-sm border border-slate-800 rounded-lg p-3 shadow-xl max-w-[460px] w-full max-h-[65vh] overflow-y-auto space-y-3">
+                {CAMERA_VIEW_GROUPS.map((group) => (
+                  <div key={group.title} className="space-y-1.5">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      {group.title}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {group.modes.map((modeKey) => (
+                        <button
+                          key={modeKey}
+                          type="button"
+                          onClick={() => {
+                            handleModeClick(modeKey);
+                            setShowViewsPanel(false);
+                          }}
+                          className={`px-2 py-1 text-[11px] font-medium rounded border whitespace-nowrap shrink-0 transition-colors ${
+                            cameraMode === modeKey
+                              ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40'
+                              : 'bg-slate-900/80 text-slate-300 border-slate-800 hover:bg-slate-800'
+                          }`}
+                        >
+                          {CAMERA_MODES[modeKey].label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+
+                <div className="border-t border-slate-800 pt-2.5 space-y-1.5">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Scene Visibility & Engineering Tools
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    <button
+                      type="button"
+                      aria-pressed={showBuildings}
+                      onClick={() => setShowBuildings((v) => !v)}
+                      className={`px-2 py-1 text-[11px] font-medium rounded border whitespace-nowrap shrink-0 ${
+                        showBuildings
+                          ? 'bg-slate-800 text-slate-100 border-slate-700'
+                          : 'bg-amber-500/15 text-amber-300 border-amber-500/40 line-through'
+                      }`}
+                    >
+                      Buildings
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={showTerrain}
+                      onClick={() => setShowTerrain((v) => !v)}
+                      className={`px-2 py-1 text-[11px] font-medium rounded border whitespace-nowrap shrink-0 ${
+                        showTerrain
+                          ? 'bg-slate-800 text-slate-100 border-slate-700'
+                          : 'bg-amber-500/15 text-amber-300 border-amber-500/40 line-through'
+                      }`}
+                    >
+                      Terrain
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={showCommsNetwork}
+                      onClick={() => setShowCommsNetwork((v) => !v)}
+                      className={`px-2 py-1 text-[11px] font-medium rounded border whitespace-nowrap shrink-0 ${
+                        showCommsNetwork
+                          ? 'bg-purple-500/20 text-purple-200 border-purple-500/40'
+                          : 'bg-slate-900/80 text-slate-400 border-slate-800 hover:text-slate-200'
+                      }`}
+                    >
+                      SCADA Comms
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={showProvenanceRings}
+                      onClick={() => setShowProvenanceRings((v) => !v)}
+                      className={`px-2 py-1 text-[11px] font-medium rounded border whitespace-nowrap shrink-0 ${
+                        showProvenanceRings
+                          ? 'bg-slate-800 text-slate-100 border-slate-700'
+                          : 'bg-slate-900/80 text-slate-400 border-slate-800 hover:text-slate-200'
+                      }`}
+                    >
+                      Asset Rings
+                    </button>
+                    {onUpdateParams && (
+                      <button
+                        type="button"
+                        aria-pressed={topologyMode === 'ring'}
+                        title="Toggle 11 kV Distribution Feeder Topology (Radial vs Ring Backup)"
+                        onClick={() =>
+                          onUpdateParams({
+                            distributionTopology: topologyMode === 'ring' ? 'radial' : 'ring',
+                          })
+                        }
+                        className={`px-2 py-1 text-[11px] font-medium rounded border whitespace-nowrap shrink-0 ${
+                          topologyMode === 'ring'
+                            ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40'
+                            : 'bg-slate-800 text-slate-200 border-slate-700'
+                        }`}
+                      >
+                        {topologyMode === 'ring' ? 'Ring Backup' : 'Radial 11kV'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-pressed={measureMode}
+                      title="Measure 3D Distance Between Two Points"
+                      onClick={() => {
+                        setMeasureMode((v) => !v);
+                        setMeasurePoints([]);
+                      }}
+                      className={`px-2 py-1 text-[11px] font-medium rounded border whitespace-nowrap shrink-0 ${
+                        measureMode
+                          ? 'bg-amber-500/20 text-amber-200 border-amber-500/50'
+                          : 'bg-slate-900/80 text-slate-300 border-slate-800 hover:bg-slate-800'
+                      }`}
+                    >
+                      {measureMode ? 'Measure (2 pts)' : 'Measure'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Contextual Hint for Street Walk or Measurement */}
+          {!showViewsPanel && (cameraMode === 'street' || measureMode) && (
+            <div className="absolute top-14 left-3 z-10 px-2.5 py-1 rounded bg-[#0B0F17]/95 border border-slate-700 text-[11px] text-cyan-200">
+              {measureMode
+                ? measurePoints.length === 0
+                  ? 'Click start point in 3D scene to measure distance (m)'
+                  : measurePoints.length === 1
+                  ? 'Click end point to compute distance'
+                  : `Measured ${Math.hypot(
+                      measurePoints[1][0] - measurePoints[0][0],
+                      measurePoints[1][1] - measurePoints[0][1],
+                      measurePoints[1][2] - measurePoints[0][2]
+                    ).toFixed(1)} m · Click again to restart`
+                : 'Street-Level Exploration · Drag to look · Use WASD / Arrow keys to walk'}
+            </div>
+          )}
 
       {/* Bottom-Right Compact Legend */}
       <div className="hidden lg:flex absolute bottom-3 right-3 z-10 flex-col gap-1.5 bg-[#0B0F17]/95 border border-slate-800 rounded-md px-3 py-2 text-[11px] text-slate-300 max-w-[355px]">

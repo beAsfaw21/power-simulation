@@ -1,7 +1,9 @@
 import React, { useMemo } from 'react';
+import * as THREE from 'three';
 import { RooftopPvSiteTelemetry } from '../../types/microgrid';
 import { UrbanBuildingSpec } from '../../engine/urbanCityLayout';
 import {
+  getCachedStandardMaterial,
   getCompoundLawnMaterial,
   getConcreteTrimMaterial,
   getCorrugatedIronMaterial,
@@ -10,6 +12,10 @@ import {
   getShopSignTexture,
   getStuccoMaterial,
 } from './proceduralMaterials';
+import {
+  getSharedBoxGeometry,
+  getSharedCylinderGeometry,
+} from './sharedPrimitives';
 import {
   CompoundWallWithGate,
   ConventionalMeterBox,
@@ -22,29 +28,30 @@ import {
 } from './RooftopPvAssembly';
 import { AdamaUniversityBuildingModel } from './AdamaUniversityCampus';
 
+const SHARED_PARK_CANOPY_GEO = new THREE.DodecahedronGeometry(1.6, 1);
+
 const RooftopWaterTank: React.FC<{
   position: [number, number, number];
   capacityLiters?: number;
-}> = ({ position, capacityLiters = 3000 }) => {
+}> = React.memo(({ position, capacityLiters = 3000 }) => {
   const r = capacityLiters >= 5000 ? 0.85 : 0.68;
   const h = capacityLiters >= 5000 ? 1.55 : 1.25;
+  const baseGeo = getSharedBoxGeometry(r * 2.1, 0.5, r * 2.1);
+  const tankGeo = getSharedCylinderGeometry(r, r, h, 12);
+  const capGeo = getSharedCylinderGeometry(r * 0.45, r * 0.5, 0.14, 10);
+
+  const baseMat = getCachedStandardMaterial('civic_tank_base', { color: '#475569', roughness: 0.65, metalness: 0.45 });
+  const tankMat = getCachedStandardMaterial('civic_tank_body', { color: '#0284C7', roughness: 0.42 });
+  const capMat = getCachedStandardMaterial('civic_tank_cap', { color: '#0369A1', roughness: 0.4 });
+
   return (
     <group position={position}>
-      <mesh position={[0, 0.25, 0]} castShadow>
-        <boxGeometry args={[r * 2.1, 0.5, r * 2.1]} />
-        <meshStandardMaterial color="#475569" roughness={0.65} metalness={0.45} />
-      </mesh>
-      <mesh position={[0, 0.5 + h / 2, 0]} castShadow>
-        <cylinderGeometry args={[r, r, h, 14]} />
-        <meshStandardMaterial color="#0284C7" roughness={0.42} />
-      </mesh>
-      <mesh position={[0, 0.5 + h + 0.08, 0]}>
-        <cylinderGeometry args={[r * 0.45, r * 0.5, 0.14, 12]} />
-        <meshStandardMaterial color="#0369A1" roughness={0.4} />
-      </mesh>
+      <mesh position={[0, 0.25, 0]} geometry={baseGeo} material={baseMat} castShadow />
+      <mesh position={[0, 0.5 + h / 2, 0]} geometry={tankGeo} material={tankMat} castShadow />
+      <mesh position={[0, 0.5 + h + 0.08, 0]} geometry={capGeo} material={capMat} />
     </group>
   );
-};
+});
 
 // Mini City Bus / Coach helper for Bus Terminal & Stadium Parking
 const ParkedCityCoach: React.FC<{
@@ -52,34 +59,31 @@ const ParkedCityCoach: React.FC<{
   rotationY?: number;
   bodyColor?: string;
   stripeColor?: string;
-}> = ({ position, rotationY = 0, bodyColor = '#1D4ED8', stripeColor = '#F8FAFC' }) => (
-  <group position={position} rotation={[0, rotationY, 0]}>
-    <mesh position={[0, 1.05, 0]} castShadow>
-      <boxGeometry args={[8.4, 1.45, 2.25]} />
-      <meshStandardMaterial color={bodyColor} roughness={0.38} metalness={0.25} />
-    </mesh>
-    <mesh position={[0, 2.05, 0]} castShadow>
-      <boxGeometry args={[8.25, 0.72, 2.18]} />
-      <meshStandardMaterial color={stripeColor} roughness={0.35} />
-    </mesh>
-    <mesh position={[0, 1.88, 0]}>
-      <boxGeometry args={[8.3, 0.64, 2.27]} />
-      <meshStandardMaterial color="#0F172A" roughness={0.14} metalness={0.55} />
-    </mesh>
-    {[-2.8, 2.6].map((wx, i) => (
-      <React.Fragment key={i}>
-        <mesh position={[wx, 0.42, 1.08]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-          <cylinderGeometry args={[0.42, 0.42, 0.24, 10]} />
-          <meshStandardMaterial color="#111827" roughness={0.88} />
-        </mesh>
-        <mesh position={[wx, 0.42, -1.08]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-          <cylinderGeometry args={[0.42, 0.42, 0.24, 10]} />
-          <meshStandardMaterial color="#111827" roughness={0.88} />
-        </mesh>
-      </React.Fragment>
-    ))}
-  </group>
-);
+}> = React.memo(({ position, rotationY = 0, bodyColor = '#1D4ED8', stripeColor = '#F8FAFC' }) => {
+  const lowerGeo = getSharedBoxGeometry(8.4, 1.45, 2.25);
+  const upperGeo = getSharedBoxGeometry(8.25, 0.72, 2.18);
+  const glassGeo = getSharedBoxGeometry(8.3, 0.64, 2.27);
+  const wheelGeo = getSharedCylinderGeometry(0.42, 0.42, 0.24, 10);
+
+  const bodyMat = getCachedStandardMaterial(`coach_body_${bodyColor}`, { color: bodyColor, roughness: 0.38, metalness: 0.25 });
+  const stripeMat = getCachedStandardMaterial(`coach_stripe_${stripeColor}`, { color: stripeColor, roughness: 0.35 });
+  const glassMat = getCachedStandardMaterial('coach_glass', { color: '#0F172A', roughness: 0.14, metalness: 0.55 });
+  const wheelMat = getCachedStandardMaterial('coach_wheel', { color: '#111827', roughness: 0.88 });
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, 1.05, 0]} geometry={lowerGeo} material={bodyMat} castShadow />
+      <mesh position={[0, 2.05, 0]} geometry={upperGeo} material={stripeMat} />
+      <mesh position={[0, 1.88, 0]} geometry={glassGeo} material={glassMat} />
+      {[-2.8, 2.6].map((wx, i) => (
+        <React.Fragment key={i}>
+          <mesh position={[wx, 0.42, 1.08]} rotation={[Math.PI / 2, 0, 0]} geometry={wheelGeo} material={wheelMat} />
+          <mesh position={[wx, 0.42, -1.08]} rotation={[Math.PI / 2, 0, 0]} geometry={wheelGeo} material={wheelMat} />
+        </React.Fragment>
+      ))}
+    </group>
+  );
+});
 
 // 1. Adama Municipal Football Stadium
 export const AdamaStadiumModel: React.FC<{
@@ -88,7 +92,7 @@ export const AdamaStadiumModel: React.FC<{
   windowIntensity: number;
   cityPowered: boolean;
   pvSiteTelemetry?: RooftopPvSiteTelemetry;
-}> = ({ spec, windowEmissive, windowIntensity, cityPowered, pvSiteTelemetry }) => {
+}> = React.memo(({ spec, windowEmissive, windowIntensity, cityPowered, pvSiteTelemetry }) => {
   const paverMat = useMemo(() => getPaverBlockMaterial(14, 11), []);
   const trimMat = useMemo(() => getConcreteTrimMaterial(), []);
   const steelMat = useMemo(() => getGalvanizedSteelMaterial(), []);
@@ -302,7 +306,7 @@ export const AdamaStadiumModel: React.FC<{
       )}
     </group>
   );
-};
+});
 
 // 2. Rift-Valley Public Park, Fountain Plaza & Neighborhood Futsal Pitch
 export const NeighborhoodParkModel: React.FC<{
@@ -310,7 +314,7 @@ export const NeighborhoodParkModel: React.FC<{
   windowEmissive: string;
   windowIntensity: number;
   cityPowered: boolean;
-}> = ({ spec, windowEmissive, windowIntensity, cityPowered }) => {
+}> = React.memo(({ spec, windowEmissive, windowIntensity, cityPowered }) => {
   const lawnMat = useMemo(() => getCompoundLawnMaterial(), []);
   const paverMat = useMemo(() => getPaverBlockMaterial(10, 8), []);
   const steelMat = useMemo(() => getGalvanizedSteelMaterial(), []);
@@ -429,14 +433,19 @@ export const NeighborhoodParkModel: React.FC<{
         [4, 18],
       ].map(([tx, tz], i) => (
         <group key={`ptree_${i}`} position={[tx, 0.16, tz]}>
-          <mesh position={[0, 1.5, 0]} castShadow>
-            <cylinderGeometry args={[0.16, 0.24, 3.0, 7]} />
-            <meshStandardMaterial color="#5A4231" roughness={0.92} />
-          </mesh>
-          <mesh position={[0, 3.2, 0]} scale={[1.5, 0.65, 1.4]} castShadow>
-            <dodecahedronGeometry args={[1.6, 1]} />
-            <meshStandardMaterial color="#3F6E38" roughness={0.86} />
-          </mesh>
+          <mesh
+            position={[0, 1.5, 0]}
+            geometry={getSharedCylinderGeometry(0.16, 0.24, 3.0, 7)}
+            material={getCachedStandardMaterial('park_tree_trunk', { color: '#5A4231', roughness: 0.92 })}
+            castShadow
+          />
+          <mesh
+            position={[0, 3.2, 0]}
+            scale={[1.5, 0.65, 1.4]}
+            geometry={SHARED_PARK_CANOPY_GEO}
+            material={getCachedStandardMaterial('park_tree_leaf', { color: '#3F6E38', roughness: 0.86 })}
+            castShadow
+          />
         </group>
       ))}
 
@@ -464,7 +473,7 @@ export const NeighborhoodParkModel: React.FC<{
       ))}
     </group>
   );
-};
+});
 
 // 3. Adama University Campus Buildings (6 Distinct Coordinated Campus Structures)
 export const UniversityCampusBuildingModel: React.FC<{
@@ -473,14 +482,14 @@ export const UniversityCampusBuildingModel: React.FC<{
   windowIntensity: number;
   cityPowered: boolean;
   pvSiteTelemetry?: RooftopPvSiteTelemetry;
-}> = ({ spec, windowEmissive, windowIntensity, pvSiteTelemetry }) => (
+}> = React.memo(({ spec, windowEmissive, windowIntensity, pvSiteTelemetry }) => (
   <AdamaUniversityBuildingModel
     spec={spec}
     windowEmissive={windowEmissive}
     windowIntensity={windowIntensity}
     pvSiteTelemetry={pvSiteTelemetry}
   />
-);
+));
 
 // 4. Primary & Secondary Public School Campus + Verandas + Flagpole
 export const PrimarySecondarySchoolModel: React.FC<{
@@ -489,7 +498,7 @@ export const PrimarySecondarySchoolModel: React.FC<{
   windowIntensity: number;
   cityPowered: boolean;
   pvSiteTelemetry?: RooftopPvSiteTelemetry;
-}> = ({ spec, windowEmissive, windowIntensity, cityPowered, pvSiteTelemetry }) => {
+}> = React.memo(({ spec, windowEmissive, windowIntensity, cityPowered, pvSiteTelemetry }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial(spec.wallColor), [spec.wallColor]);
   const accentMat = useMemo(() => getStuccoMaterial(spec.accentColor), [spec.accentColor]);
   const roofMat = useMemo(() => getCorrugatedIronMaterial(spec.roofColor), [spec.roofColor]);
@@ -613,10 +622,10 @@ export const PrimarySecondarySchoolModel: React.FC<{
       )}
     </group>
   );
-};
+});
 
 // 5. School Sports Pitch & Athletics Ground
-export const SchoolPitchModel: React.FC<{ spec: UrbanBuildingSpec }> = ({ spec }) => {
+export const SchoolPitchModel: React.FC<{ spec: UrbanBuildingSpec }> = React.memo(({ spec }) => {
   const [w, , d] = spec.footprint;
   return (
     <group>
@@ -641,7 +650,7 @@ export const SchoolPitchModel: React.FC<{ spec: UrbanBuildingSpec }> = ({ spec }
       ))}
     </group>
   );
-};
+});
 
 // 6. Bright-Start Daycare & Kindergarten (Colorful Buildings + Safe Playground)
 export const DaycareKindergartenModel: React.FC<{
@@ -650,7 +659,7 @@ export const DaycareKindergartenModel: React.FC<{
   windowIntensity: number;
   cityPowered: boolean;
   pvSiteTelemetry?: RooftopPvSiteTelemetry;
-}> = ({ spec, windowEmissive, windowIntensity, cityPowered, pvSiteTelemetry }) => {
+}> = React.memo(({ spec, windowEmissive, windowIntensity, cityPowered, pvSiteTelemetry }) => {
   const paverMat = useMemo(() => getPaverBlockMaterial(6, 5), []);
   const lawnMat = useMemo(() => getCompoundLawnMaterial(), []);
   const signTex = useMemo(
@@ -750,7 +759,7 @@ export const DaycareKindergartenModel: React.FC<{
       )}
     </group>
   );
-};
+});
 
 // 7. Adama Central Bus & Taxi Terminal (Menahariya)
 export const BusTerminalModel: React.FC<{
@@ -758,7 +767,7 @@ export const BusTerminalModel: React.FC<{
   windowEmissive: string;
   windowIntensity: number;
   cityPowered: boolean;
-}> = ({ spec, windowEmissive, windowIntensity, cityPowered }) => {
+}> = React.memo(({ spec, windowEmissive, windowIntensity, cityPowered }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial(spec.wallColor), [spec.wallColor]);
   const steelMat = useMemo(() => getGalvanizedSteelMaterial(), []);
   const signTex = useMemo(
@@ -819,7 +828,7 @@ export const BusTerminalModel: React.FC<{
       <ConventionalMeterBox position={[14.05, 1.4, -6.5]} rotationY={Math.PI / 2} />
     </group>
   );
-};
+});
 
 // 8. Adama Rift Grand Hotel & Cafe (G+4)
 export const GrandHotelModel: React.FC<{
@@ -827,7 +836,7 @@ export const GrandHotelModel: React.FC<{
   windowEmissive: string;
   windowIntensity: number;
   cityPowered: boolean;
-}> = ({ spec, windowEmissive, windowIntensity, cityPowered }) => {
+}> = React.memo(({ spec, windowEmissive, windowIntensity, cityPowered }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial(spec.wallColor), [spec.wallColor]);
   const accentMat = useMemo(() => getStuccoMaterial(spec.accentColor), [spec.accentColor]);
   const trimMat = useMemo(() => getConcreteTrimMaterial(), []);
@@ -906,7 +915,7 @@ export const GrandHotelModel: React.FC<{
       <ConventionalMeterBox position={[bodyW / 2 + 0.05, 1.4, -1]} rotationY={Math.PI / 2} />
     </group>
   );
-};
+});
 
 // 9. Adama General Clinic & Community Pharmacy (Conventional Grid)
 export const ClinicPharmacyModel: React.FC<{
@@ -914,7 +923,7 @@ export const ClinicPharmacyModel: React.FC<{
   windowEmissive: string;
   windowIntensity: number;
   cityPowered: boolean;
-}> = ({ spec, windowEmissive, windowIntensity, cityPowered }) => {
+}> = React.memo(({ spec, windowEmissive, windowIntensity, cityPowered }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial(spec.wallColor), [spec.wallColor]);
   const accentMat = useMemo(() => getStuccoMaterial(spec.accentColor), [spec.accentColor]);
   const paverMat = useMemo(() => getPaverBlockMaterial(8, 6), []);
@@ -998,7 +1007,7 @@ export const ClinicPharmacyModel: React.FC<{
       <ConventionalMeterBox position={[bodyW / 2 + 0.05, 1.4, -2]} rotationY={Math.PI / 2} />
     </group>
   );
-};
+});
 
 // 10. Adama Gebeya Covered Market & Merchant Stalls
 export const GebeyaMarketModel: React.FC<{
@@ -1007,7 +1016,7 @@ export const GebeyaMarketModel: React.FC<{
   windowIntensity: number;
   cityPowered: boolean;
   pvSiteTelemetry?: RooftopPvSiteTelemetry;
-}> = ({ spec, pvSiteTelemetry }) => {
+}> = React.memo(({ spec, pvSiteTelemetry }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial(spec.wallColor), [spec.wallColor]);
   const roofMat = useMemo(() => getCorrugatedIronMaterial(spec.roofColor), [spec.roofColor]);
   const paverMat = useMemo(() => getPaverBlockMaterial(8, 8), []);
@@ -1085,7 +1094,7 @@ export const GebeyaMarketModel: React.FC<{
       )}
     </group>
   );
-};
+});
 
 // 11. Ethiopian Octagonal Orthodox Church Compound (St. Gabriel)
 export const OrthodoxChurchModel: React.FC<{
@@ -1093,7 +1102,7 @@ export const OrthodoxChurchModel: React.FC<{
   windowEmissive: string;
   windowIntensity: number;
   cityPowered: boolean;
-}> = ({ spec, windowEmissive, windowIntensity, cityPowered }) => {
+}> = React.memo(({ spec, windowEmissive, windowIntensity, cityPowered }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial(spec.wallColor), [spec.wallColor]);
   const roofMat = useMemo(() => getCorrugatedIronMaterial(spec.roofColor), [spec.roofColor]);
   const paverMat = useMemo(() => getPaverBlockMaterial(7, 7), []);
@@ -1180,4 +1189,4 @@ export const OrthodoxChurchModel: React.FC<{
       <ConventionalMeterBox position={[7.6, 1.4, 0]} rotationY={Math.PI / 2} />
     </group>
   );
-};
+});

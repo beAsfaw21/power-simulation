@@ -1,6 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { RooftopPvSiteTelemetry } from '../../types/microgrid';
 import {
+  getCachedStandardMaterial,
   getCompoundLawnMaterial,
   getConcreteTrimMaterial,
   getCorrugatedIronMaterial,
@@ -10,6 +11,11 @@ import {
   getShopSignTexture,
   getStuccoMaterial,
 } from './proceduralMaterials';
+import {
+  getSharedBoxGeometry,
+  getSharedCylinderGeometry,
+  mergeStaticParts,
+} from './sharedPrimitives';
 import {
   RooftopPvAssembly,
   RooftopPvWallEquipment,
@@ -26,51 +32,55 @@ export const ServiceMeterBox: React.FC<{
   position: [number, number, number];
   rotationY?: number;
   isPowered?: boolean;
-}> = ({ position, rotationY = 0, isPowered = true }) => (
-  <group position={position} rotation={[0, rotationY, 0]}>
-    <mesh castShadow>
-      <boxGeometry args={[0.38, 0.52, 0.16]} />
-      <meshStandardMaterial color="#CBD5E1" roughness={0.45} metalness={0.35} />
-    </mesh>
-    <mesh position={[0, 0.72, -0.02]}>
-      <cylinderGeometry args={[0.026, 0.026, 1.24, 6]} />
-      <meshStandardMaterial color="#64748B" metalness={0.7} roughness={0.35} />
-    </mesh>
-    <mesh position={[0, 1.32, 0.04]} rotation={[Math.PI / 3, 0, 0]}>
-      <cylinderGeometry args={[0.045, 0.03, 0.16, 6]} />
-      <meshStandardMaterial color="#334155" metalness={0.65} roughness={0.4} />
-    </mesh>
-    <mesh position={[0, 0.06, 0.085]}>
-      <boxGeometry args={[0.2, 0.14, 0.02]} />
-      <meshStandardMaterial
-        color={isPowered ? '#10B981' : '#EF4444'}
-        emissive={isPowered ? '#10B981' : '#EF4444'}
-        emissiveIntensity={0.65}
-      />
-    </mesh>
-  </group>
-);
+}> = React.memo(({ position, rotationY = 0, isPowered = true }) => {
+  const boxGeo = getSharedBoxGeometry(0.38, 0.52, 0.16);
+  const pipeGeo = getSharedCylinderGeometry(0.026, 0.026, 1.24, 6);
+  const headGeo = getSharedCylinderGeometry(0.045, 0.03, 0.16, 6);
+  const ledGeo = getSharedBoxGeometry(0.2, 0.14, 0.02);
+
+  const boxMat = getCachedStandardMaterial('meter_ami_box', { color: '#CBD5E1', roughness: 0.45, metalness: 0.35 });
+  const pipeMat = getCachedStandardMaterial('meter_ami_pipe', { color: '#64748B', metalness: 0.7, roughness: 0.35 });
+  const headMat = getCachedStandardMaterial('meter_ami_head', { color: '#334155', metalness: 0.65, roughness: 0.4 });
+  const ledMat = getCachedStandardMaterial(
+    isPowered ? 'meter_ami_led_on' : 'meter_ami_led_off',
+    {
+      color: isPowered ? '#10B981' : '#EF4444',
+      emissive: isPowered ? '#10B981' : '#EF4444',
+      emissiveIntensity: 0.65,
+    }
+  );
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh geometry={boxGeo} material={boxMat} />
+      <mesh position={[0, 0.72, -0.02]} geometry={pipeGeo} material={pipeMat} />
+      <mesh position={[0, 1.32, 0.04]} rotation={[Math.PI / 3, 0, 0]} geometry={headGeo} material={headMat} />
+      <mesh position={[0, 0.06, 0.085]} geometry={ledGeo} material={ledMat} />
+    </group>
+  );
+});
 
 // Conventional wall-mounted analog electricity meter (NO smart LEDs, NO AMI comms, NO telemetry)
 export const ConventionalMeterBox: React.FC<{
   position: [number, number, number];
   rotationY?: number;
-}> = ({ position, rotationY = 0 }) => (
-  <group position={position} rotation={[0, rotationY, 0]}>
-    <mesh castShadow>
-      <boxGeometry args={[0.32, 0.44, 0.14]} />
-      <meshStandardMaterial color="#9CA3AF" roughness={0.65} metalness={0.25} />
-    </mesh>
-    <mesh position={[0, 0.05, 0.075]}>
-      <boxGeometry args={[0.16, 0.12, 0.02]} />
-      <meshStandardMaterial color="#374151" roughness={0.5} />
-    </mesh>
-    <mesh position={[0, 0.64, -0.02]}>
-      <cylinderGeometry args={[0.022, 0.022, 1.05, 6]} />
-      <meshStandardMaterial color="#6B7280" metalness={0.55} roughness={0.45} />
-    </mesh>
-  </group>
-);
+}> = React.memo(({ position, rotationY = 0 }) => {
+  const boxGeo = getSharedBoxGeometry(0.32, 0.44, 0.14);
+  const faceGeo = getSharedBoxGeometry(0.16, 0.12, 0.02);
+  const pipeGeo = getSharedCylinderGeometry(0.022, 0.022, 1.05, 6);
+
+  const boxMat = getCachedStandardMaterial('meter_conv_box', { color: '#9CA3AF', roughness: 0.65, metalness: 0.25 });
+  const faceMat = getCachedStandardMaterial('meter_conv_face', { color: '#374151', roughness: 0.5 });
+  const pipeMat = getCachedStandardMaterial('meter_conv_pipe', { color: '#6B7280', metalness: 0.55, roughness: 0.45 });
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh geometry={boxGeo} material={boxMat} />
+      <mesh position={[0, 0.05, 0.075]} geometry={faceGeo} material={faceMat} />
+      <mesh position={[0, 0.64, -0.02]} geometry={pipeGeo} material={pipeMat} />
+    </group>
+  );
+});
 
 // Shared Ethiopian compound perimeter masonry wall with stone coping, pillar caps & steel sliding gate
 export const CompoundWallWithGate: React.FC<{
@@ -79,58 +89,56 @@ export const CompoundWallWithGate: React.FC<{
   wallColor?: string;
   gateWidth?: number;
   wallHeight?: number;
-}> = ({ width, depth, wallColor = '#C4B7A6', gateWidth = 3.2, wallHeight = 1.78 }) => {
+}> = React.memo(({ width, depth, wallColor = '#C4B7A6', gateWidth = 3.2, wallHeight = 1.78 }) => {
   const stuccoMat = useMemo(() => getStuccoMaterial(wallColor), [wallColor]);
   const steelMat = useMemo(() => getGalvanizedSteelMaterial(), []);
-  const hw = width / 2;
+  const copingMat = useMemo(
+    () => getCachedStandardMaterial('compound_coping_stone', { color: '#78716C', roughness: 0.86 }),
+    []
+  );
+
+  const { wallGeo, copingGeo } = useMemo(() => {
+    const hw = width / 2;
+    const hd = depth / 2;
+    const frontSegW = Math.max(1, (width - gateWidth) / 2);
+
+    const walls = mergeStaticParts([
+      { box: [width, wallHeight, 0.24], position: [0, wallHeight / 2, -hd] },
+      { box: [0.24, wallHeight, depth], position: [-hw, wallHeight / 2, 0] },
+      { box: [0.24, wallHeight, depth], position: [hw, wallHeight / 2, 0] },
+      { box: [frontSegW, wallHeight, 0.24], position: [-(gateWidth / 2 + frontSegW / 2), wallHeight / 2, hd] },
+      { box: [frontSegW, wallHeight, 0.24], position: [gateWidth / 2 + frontSegW / 2, wallHeight / 2, hd] },
+      { box: [0.46, wallHeight + 0.34, 0.46], position: [-gateWidth / 2, (wallHeight + 0.34) / 2, hd] },
+      { box: [0.46, wallHeight + 0.34, 0.46], position: [gateWidth / 2, (wallHeight + 0.34) / 2, hd] },
+    ]);
+
+    const coping = mergeStaticParts([
+      { box: [width + 0.1, 0.1, 0.32], position: [0, wallHeight + 0.05, -hd] },
+      { box: [0.56, 0.12, 0.56], position: [-gateWidth / 2, wallHeight + 0.4, hd] },
+      { box: [0.56, 0.12, 0.56], position: [gateWidth / 2, wallHeight + 0.4, hd] },
+    ]);
+
+    return { wallGeo: walls, copingGeo: coping };
+  }, [width, depth, gateWidth, wallHeight]);
+
+  useEffect(() => {
+    return () => {
+      wallGeo.dispose();
+      copingGeo.dispose();
+    };
+  }, [wallGeo, copingGeo]);
+
+  const gateGeo = getSharedBoxGeometry(gateWidth - 0.35, wallHeight * 0.88, 0.08);
   const hd = depth / 2;
-  const frontSegW = Math.max(1, (width - gateWidth) / 2);
 
   return (
     <group>
-      <mesh position={[0, wallHeight / 2, -hd]} castShadow receiveShadow>
-        <boxGeometry args={[width, wallHeight, 0.24]} />
-        <primitive object={stuccoMat} attach="material" />
-      </mesh>
-      <mesh position={[0, wallHeight + 0.05, -hd]}>
-        <boxGeometry args={[width + 0.1, 0.1, 0.32]} />
-        <meshStandardMaterial color="#78716C" roughness={0.88} />
-      </mesh>
-      <mesh position={[-hw, wallHeight / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.24, wallHeight, depth]} />
-        <primitive object={stuccoMat} attach="material" />
-      </mesh>
-      <mesh position={[hw, wallHeight / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.24, wallHeight, depth]} />
-        <primitive object={stuccoMat} attach="material" />
-      </mesh>
-      <mesh position={[-(gateWidth / 2 + frontSegW / 2), wallHeight / 2, hd]} castShadow receiveShadow>
-        <boxGeometry args={[frontSegW, wallHeight, 0.24]} />
-        <primitive object={stuccoMat} attach="material" />
-      </mesh>
-      <mesh position={[gateWidth / 2 + frontSegW / 2, wallHeight / 2, hd]} castShadow receiveShadow>
-        <boxGeometry args={[frontSegW, wallHeight, 0.24]} />
-        <primitive object={stuccoMat} attach="material" />
-      </mesh>
-      {[-gateWidth / 2, gateWidth / 2].map((gx, i) => (
-        <group key={i} position={[gx, 0, hd]}>
-          <mesh position={[0, (wallHeight + 0.34) / 2, 0]} castShadow>
-            <boxGeometry args={[0.46, wallHeight + 0.34, 0.46]} />
-            <primitive object={stuccoMat} attach="material" />
-          </mesh>
-          <mesh position={[0, wallHeight + 0.4, 0]}>
-            <boxGeometry args={[0.56, 0.12, 0.56]} />
-            <meshStandardMaterial color="#64748B" roughness={0.8} />
-          </mesh>
-        </group>
-      ))}
-      <mesh position={[0, wallHeight * 0.52, hd]} castShadow>
-        <boxGeometry args={[gateWidth - 0.35, wallHeight * 0.88, 0.08]} />
-        <primitive object={steelMat} attach="material" />
-      </mesh>
+      <mesh geometry={wallGeo} material={stuccoMat} castShadow receiveShadow />
+      <mesh geometry={copingGeo} material={copingMat} />
+      <mesh position={[0, wallHeight * 0.52, hd]} geometry={gateGeo} material={steelMat} />
     </group>
   );
-};
+});
 
 // Framed architectural window with aluminum mullions, concrete sill & night/day glass response
 export const FramedWindow: React.FC<{
@@ -140,32 +148,38 @@ export const FramedWindow: React.FC<{
   height?: number;
   windowEmissive: string;
   windowIntensity: number;
-}> = ({ position, rotationY = 0, width = 1.6, height = 1.0, windowEmissive, windowIntensity }) => (
-  <group position={position} rotation={[0, rotationY, 0]}>
-    <mesh>
-      <boxGeometry args={[width + 0.18, height + 0.18, 0.09]} />
-      <meshStandardMaterial color="#3F4B5B" roughness={0.48} metalness={0.38} />
-    </mesh>
-    <mesh position={[0, -(height / 2 + 0.09), 0.07]}>
-      <boxGeometry args={[width + 0.26, 0.09, 0.15]} />
-      <meshStandardMaterial color="#94A3B8" roughness={0.84} />
-    </mesh>
-    <mesh position={[0, 0, 0.035]}>
-      <boxGeometry args={[width, height, 0.04]} />
-      <meshStandardMaterial
-        color={windowIntensity > 0.25 ? '#FDE68A' : windowIntensity > 0.01 ? '#93C5FD' : '#334155'}
-        emissive={windowEmissive}
-        emissiveIntensity={windowIntensity}
-        roughness={0.16}
-        metalness={0.32}
-      />
-    </mesh>
-    <mesh position={[0, 0, 0.06]}>
-      <boxGeometry args={[0.06, height, 0.02]} />
-      <meshStandardMaterial color="#334155" roughness={0.5} />
-    </mesh>
-  </group>
-);
+}> = React.memo(({ position, rotationY = 0, width = 1.6, height = 1.0, windowEmissive, windowIntensity }) => {
+  const frameGeo = getSharedBoxGeometry(width + 0.18, height + 0.18, 0.09);
+  const sillGeo = getSharedBoxGeometry(width + 0.26, 0.09, 0.15);
+  const paneGeo = getSharedBoxGeometry(width, height, 0.04);
+  const mullionGeo = getSharedBoxGeometry(0.06, height, 0.02);
+
+  const frameMat = getCachedStandardMaterial('win_frame', { color: '#3F4B5B', roughness: 0.48, metalness: 0.38 });
+  const sillMat = getCachedStandardMaterial('win_sill', { color: '#94A3B8', roughness: 0.84 });
+  const mullionMat = getCachedStandardMaterial('win_mullion', { color: '#334155', roughness: 0.5 });
+
+  const glassColor = windowIntensity > 0.25 ? '#FDE68A' : windowIntensity > 0.01 ? '#93C5FD' : '#334155';
+  const bucketIntensity = Number(windowIntensity.toFixed(2));
+  const glassMat = getCachedStandardMaterial(
+    `win_glass_${glassColor}_${windowEmissive}_${bucketIntensity}`,
+    {
+      color: glassColor,
+      emissive: windowEmissive,
+      emissiveIntensity: bucketIntensity,
+      roughness: 0.16,
+      metalness: 0.32,
+    }
+  );
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh geometry={frameGeo} material={frameMat} />
+      <mesh position={[0, -(height / 2 + 0.09), 0.07]} geometry={sillGeo} material={sillMat} />
+      <mesh position={[0, 0, 0.035]} geometry={paneGeo} material={glassMat} />
+      <mesh position={[0, 0, 0.06]} geometry={mullionGeo} material={mullionMat} />
+    </group>
+  );
+});
 
 // Architectural glazed door + canopy hood
 const EntranceDoorway: React.FC<{
@@ -174,25 +188,26 @@ const EntranceDoorway: React.FC<{
   width?: number;
   height?: number;
   doorColor?: string;
-}> = ({ position, rotationY = 0, width = 1.4, height = 2.1, doorColor = '#1E293B' }) => (
-  <group position={position} rotation={[0, rotationY, 0]}>
-    <mesh position={[0, height / 2, 0]}>
-      <boxGeometry args={[width + 0.18, height + 0.1, 0.1]} />
-      <meshStandardMaterial color="#94A3B8" roughness={0.75} />
-    </mesh>
-    <mesh position={[0, height / 2, 0.04]}>
-      <boxGeometry args={[width, height, 0.06]} />
-      <meshStandardMaterial color={doorColor} roughness={0.42} metalness={0.35} />
-    </mesh>
-    <mesh position={[0, height * 0.65, 0.075]}>
-      <boxGeometry args={[width * 0.72, height * 0.42, 0.02]} />
-      <meshStandardMaterial color="#60A5FA" roughness={0.15} metalness={0.4} />
-    </mesh>
-  </group>
-);
+}> = React.memo(({ position, rotationY = 0, width = 1.4, height = 2.1, doorColor = '#1E293B' }) => {
+  const frameGeo = getSharedBoxGeometry(width + 0.18, height + 0.1, 0.1);
+  const leafGeo = getSharedBoxGeometry(width, height, 0.06);
+  const glassGeo = getSharedBoxGeometry(width * 0.72, height * 0.42, 0.02);
+
+  const frameMat = getCachedStandardMaterial('door_frame', { color: '#94A3B8', roughness: 0.75 });
+  const leafMat = getCachedStandardMaterial(`door_leaf_${doorColor}`, { color: doorColor, roughness: 0.42, metalness: 0.35 });
+  const glassMat = getCachedStandardMaterial('door_glass', { color: '#60A5FA', roughness: 0.15, metalness: 0.4 });
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, height / 2, 0]} geometry={frameGeo} material={frameMat} />
+      <mesh position={[0, height / 2, 0.04]} geometry={leafGeo} material={leafMat} />
+      <mesh position={[0, height * 0.65, 0.075]} geometry={glassGeo} material={glassMat} />
+    </group>
+  );
+});
 
 // 1. Adama District Health Centre (Architectural multi-bay clinic with portico, clerestory, solar roof & side windows)
-export const HealthCentreModel: React.FC<BuildingRenderProps> = ({
+export const HealthCentreModel: React.FC<BuildingRenderProps> = React.memo(({
   windowEmissive,
   windowIntensity,
   pvSiteTelemetry,
@@ -306,10 +321,10 @@ export const HealthCentreModel: React.FC<BuildingRenderProps> = ({
       <RooftopPvWallEquipment position={[-6.43, 1.55, -3.5]} rotationY={-Math.PI / 2} siteTelemetry={pvSiteTelemetry} />
     </group>
   );
-};
+});
 
 // 2. Municipal Water Pumping Station
-export const WaterStationModel: React.FC<{ isPowered: boolean; isFloodIsolated: boolean }> = ({
+export const WaterStationModel: React.FC<{ isPowered: boolean; isFloodIsolated: boolean }> = React.memo(({
   isPowered,
   isFloodIsolated,
 }) => {
@@ -382,10 +397,10 @@ export const WaterStationModel: React.FC<{ isPowered: boolean; isFloodIsolated: 
       <ServiceMeterBox position={[-4.25, 1.4, 1.0]} isPowered={isPowered && !isFloodIsolated} />
     </group>
   );
-};
+});
 
 // 3. Emergency Resilience Shelter
-export const ShelterModel: React.FC<BuildingRenderProps> = ({
+export const ShelterModel: React.FC<BuildingRenderProps> = React.memo(({
   windowEmissive,
   windowIntensity,
 }) => {
@@ -442,10 +457,10 @@ export const ShelterModel: React.FC<BuildingRenderProps> = ({
       <ServiceMeterBox position={[-5.45, 1.4, 1.2]} />
     </group>
   );
-};
+});
 
 // 4. Kebele Community Centre
-export const CommunityCentreModel: React.FC<BuildingRenderProps> = ({
+export const CommunityCentreModel: React.FC<BuildingRenderProps> = React.memo(({
   windowEmissive,
   windowIntensity,
   pvSiteTelemetry,
@@ -508,10 +523,10 @@ export const CommunityCentreModel: React.FC<BuildingRenderProps> = ({
       <RooftopPvWallEquipment position={[-5.22, 1.5, -1.6]} rotationY={-Math.PI / 2} siteTelemetry={pvSiteTelemetry} />
     </group>
   );
-};
+});
 
 // 5. Neighborhood Primary School
-export const PrimarySchoolModel: React.FC<BuildingRenderProps> = ({
+export const PrimarySchoolModel: React.FC<BuildingRenderProps> = React.memo(({
   windowEmissive,
   windowIntensity,
   pvSiteTelemetry,
@@ -598,10 +613,10 @@ export const PrimarySchoolModel: React.FC<BuildingRenderProps> = ({
       <RooftopPvWallEquipment position={[-7.34, 1.5, -3.7]} rotationY={-Math.PI / 2} siteTelemetry={pvSiteTelemetry} />
     </group>
   );
-};
+});
 
 // 6. Marketplace & Micro-Enterprises
-export const MarketplaceModel: React.FC<BuildingRenderProps> = ({
+export const MarketplaceModel: React.FC<BuildingRenderProps> = React.memo(({
   windowEmissive,
   windowIntensity,
   pvSiteTelemetry,
@@ -672,7 +687,7 @@ export const MarketplaceModel: React.FC<BuildingRenderProps> = ({
       <RooftopPvWallEquipment position={[-7.13, 1.5, -3.8]} rotationY={-Math.PI / 2} siteTelemetry={pvSiteTelemetry} />
     </group>
   );
-};
+});
 
 // 7. Ethiopian Urban Residential Compound Cluster (G+0, G+1 & G+2 Townhouse Mix)
 export const ResidentialClusterModel: React.FC<{
@@ -680,7 +695,7 @@ export const ResidentialClusterModel: React.FC<{
   windowIntensity: number;
   variant: string;
   pvSiteTelemetry?: RooftopPvSiteTelemetry;
-}> = ({ windowEmissive, windowIntensity, variant, pvSiteTelemetry }) => {
+}> = React.memo(({ windowEmissive, windowIntensity, variant, pvSiteTelemetry }) => {
   const isEast = variant === 'bldg_res_east';
   const offsets: { x: number; z: number; floors: 1 | 2 | 3 }[] = isEast
     ? [
@@ -824,4 +839,4 @@ export const ResidentialClusterModel: React.FC<{
       {variant === 'bldg_res_east' && <ServiceMeterBox position={[-6.82, 1.3, 0]} rotationY={-Math.PI / 2} />}
     </group>
   );
-};
+});

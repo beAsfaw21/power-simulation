@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { useFrame } from '@react-three/fiber';
 import { Line } from '@react-three/drei';
 import { HourlySimulationStep, SensorKind } from '../../types/microgrid';
@@ -20,6 +21,8 @@ import {
 import {
   drawScadaWallCanvas,
   getBessContainerMaterial,
+  getCachedBasicMaterial,
+  getCachedStandardMaterial,
   getCopperMaterial,
   getGalvanizedSteelMaterial,
   getGravelPadMaterial,
@@ -33,6 +36,13 @@ import {
   getWindTowerMaterial,
   getWoodPoleMaterial,
 } from './proceduralMaterials';
+import {
+  GeometryPart,
+  UNIT_BOX_GEO,
+  UNIT_RING_32_GEO,
+  getSharedCylinderGeometry,
+  mergeStaticParts,
+} from './sharedPrimitives';
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -40,10 +50,33 @@ const _mid = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _upY = new THREE.Vector3(0, 1, 0);
 const _quat = new THREE.Quaternion();
+const _euler = new THREE.Euler();
+
+function computeBarTransform(
+  from: [number, number, number],
+  to: [number, number, number]
+): { position: [number, number, number]; rotation: [number, number, number]; len: number } {
+  _v1.set(from[0], from[1], from[2]);
+  _v2.set(to[0], to[1], to[2]);
+  _mid.addVectors(_v1, _v2).multiplyScalar(0.5);
+  _dir.subVectors(_v2, _v1);
+  const len = _dir.length();
+  if (len > 0.0001) {
+    _dir.divideScalar(len);
+    _quat.setFromUnitVectors(_upY, _dir);
+  } else {
+    _quat.identity();
+  }
+  _euler.setFromQuaternion(_quat);
+  return {
+    position: [_mid.x, _mid.y, _mid.z],
+    rotation: [_euler.x, _euler.y, _euler.z],
+    len,
+  };
+}
 
 /**
- * Exact node-to-node structural steel bar between two 3D points so lattice legs,
- * girts, diagonals, and crossarm trusses connect with zero gaps.
+ * Exact node-to-node structural steel bar using shared unit box geometry.
  */
 const LatticeBar: React.FC<{
   from: [number, number, number];
@@ -72,14 +105,36 @@ const LatticeBar: React.FC<{
   }, [from, to]);
 
   return (
-    <mesh position={pos} quaternion={quat} castShadow={castShadow}>
-      <boxGeometry args={[thickness, len, thickness]} />
-      <primitive object={material} attach="material" />
-    </mesh>
+    <mesh
+      position={pos}
+      quaternion={quat}
+      scale={[thickness, len, thickness]}
+      geometry={UNIT_BOX_GEO}
+      material={material}
+      castShadow={castShadow}
+    />
   );
 };
 
-// Shared 3-rib porcelain bushing insulator
+const porcelainBushingGeoCache = new Map<string, THREE.BufferGeometry>();
+
+function getPorcelainBushingGeo(height: number, radius: number): THREE.BufferGeometry {
+  const key = `${height.toFixed(3)}_${radius.toFixed(3)}`;
+  const existing = porcelainBushingGeoCache.get(key);
+  if (existing) return existing;
+  const parts: GeometryPart[] = [
+    { cylinder: [radius * 0.72, radius, height, 8], position: [0, height / 2, 0] },
+    ...[0.25, 0.55, 0.8].map((frac): GeometryPart => ({
+      cylinder: [radius * 1.38, radius * 1.38, height * 0.1, 8],
+      position: [0, height * frac, 0],
+    })),
+  ];
+  const merged = mergeStaticParts(parts);
+  porcelainBushingGeoCache.set(key, merged);
+  return merged;
+}
+
+// Shared 3-rib porcelain bushing insulator (1 merged draw call, cached globally)
 const PorcelainBushing: React.FC<{
   position: [number, number, number];
   height?: number;
@@ -87,68 +142,11 @@ const PorcelainBushing: React.FC<{
   rotation?: [number, number, number];
 }> = ({ position, height = 0.65, radius = 0.08, rotation = [0, 0, 0] }) => {
   const porcelainMat = useMemo(() => getPorcelainInsulatorMaterial(), []);
-  return (
-    <group position={position} rotation={rotation}>
-      <mesh position={[0, height / 2, 0]} castShadow>
-        <cylinderGeometry args={[radius * 0.72, radius, height, 10]} />
-        <primitive object={porcelainMat} attach="material" />
-      </mesh>
-      {[0.25, 0.55, 0.8].map((frac, idx) => (
-        <mesh key={idx} position={[0, height * frac, 0]}>
-          <cylinderGeometry args={[radius * 1.38, radius * 1.38, height * 0.1, 10]} />
-          <primitive object={porcelainMat} attach="material" />
-        </mesh>
-      ))}
-    </group>
-  );
+  const geo = useMemo(() => getPorcelainBushingGeo(height, radius), [height, radius]);
+  return <mesh position={position} rotation={rotation} geometry={geo} material={porcelainMat} />;
 };
 
-// Multi-disc 132 kV porcelain suspension or tension insulator string
-const HvInsulatorString: React.FC<{
-  position: [number, number, number];
-  rotation?: [number, number, number];
-  length?: number;
-  discCount?: number;
-  porcelainMat: THREE.Material;
-  steelMat: THREE.Material;
-}> = ({
-  position,
-  rotation = [0, 0, 0],
-  length = 1.6,
-  discCount = 7,
-  porcelainMat,
-  steelMat,
-}) => (
-  <group position={position} rotation={rotation}>
-    {/* Top clevis & hardware */}
-    <mesh position={[0, -0.08, 0]}>
-      <boxGeometry args={[0.14, 0.18, 0.14]} />
-      <primitive object={steelMat} attach="material" />
-    </mesh>
-    {/* Core rod */}
-    <mesh position={[0, -length / 2, 0]}>
-      <cylinderGeometry args={[0.045, 0.045, length, 8]} />
-      <primitive object={steelMat} attach="material" />
-    </mesh>
-    {/* Ribbed porcelain shed discs */}
-    {Array.from({ length: discCount }).map((_, idx) => {
-      const y = -0.22 - (idx / Math.max(1, discCount - 1)) * (length - 0.38);
-      return (
-        <mesh key={idx} position={[0, y, 0]} castShadow>
-          <cylinderGeometry args={[0.19, 0.22, 0.085, 10]} />
-          <primitive object={porcelainMat} attach="material" />
-        </mesh>
-      );
-    })}
-    {/* Conductor clamp shoe */}
-    <mesh position={[0, -length - 0.05, 0]}>
-      <boxGeometry args={[0.18, 0.14, 0.28]} />
-      <primitive object={steelMat} attach="material" />
-    </mesh>
-  </group>
-);
-
-// Catenary 3D conductor tube geometry
+// Catenary 3D conductor tube geometry (no shadow casting on thin cables, cached material)
 const CatenaryConductorTube: React.FC<{
   points: [number, number, number][];
   radius: number;
@@ -176,23 +174,22 @@ const CatenaryConductorTube: React.FC<{
     return new THREE.TubeGeometry(curve, segs, radius, radialSegments, false);
   }, [points, radius, tubularSegments, radialSegments]);
 
+  const mat = useMemo(
+    () =>
+      getCachedStandardMaterial(
+        `cond_${color}_${emissive}_${emissiveIntensity.toFixed(2)}_${metalness.toFixed(2)}_${roughness.toFixed(2)}`,
+        { color, metalness, roughness, emissive, emissiveIntensity }
+      ),
+    [color, emissive, emissiveIntensity, metalness, roughness]
+  );
+
   useEffect(() => {
     return () => {
       geo.dispose();
     };
   }, [geo]);
 
-  return (
-    <mesh geometry={geo} castShadow>
-      <meshStandardMaterial
-        color={color}
-        metalness={metalness}
-        roughness={roughness}
-        emissive={emissive}
-        emissiveIntensity={emissiveIntensity}
-      />
-    </mesh>
-  );
+  return <mesh geometry={geo} material={mat} />;
 };
 
 // Helper: rotate local tower offset [lx, ly, lz] by tower.rotationY into world coordinates
@@ -222,16 +219,11 @@ const LatticeTransmissionTower: React.FC<{
   gravelMat: THREE.Material;
 }> = ({ spec, steelMat, porcelainMat, gravelMat }) => {
   const localPos = worldToHvLocal(spec.position);
+  // Cached globally by getSafetySignTexture — never dispose here
   const idSignTex = useMemo(
     () => getSafetySignTexture(spec.label, 'DANGER 132/66 kV'),
     [spec.label]
   );
-
-  useEffect(() => {
-    return () => {
-      idSignTex.dispose();
-    };
-  }, [idSignTex]);
 
   const halfBase = spec.baseWidthM / 2;
   const waistY = spec.crossarmHeightsM[0] * 0.68;
@@ -239,25 +231,34 @@ const LatticeTransmissionTower: React.FC<{
   const arm2Y = spec.crossarmHeightsM[1];
   const peakY = spec.earthPeakHeightM;
 
-  // Tier half-widths (pyramidal base tapering to waist, then slender upper cage)
-  const tiers: { y: number; hw: number }[] = [
-    { y: 0.45, hw: halfBase },
-    { y: 4.0, hw: halfBase * 0.78 },
-    { y: 7.8, hw: halfBase * 0.56 },
-    { y: waistY, hw: 1.02 },
-    { y: arm1Y, hw: 0.88 },
-    { y: arm2Y, hw: 0.72 },
-  ];
-
   const isTension = spec.role === 'angle_tension' || spec.role === 'terminal_tension';
   const span1Half = spec.crossarmSpansM[0] / 2;
   const span2Half = spec.crossarmSpansM[1] / 2;
   const phaseAOffset = spec.role === 'terminal_tension' ? -3.8 : -span1Half * 0.9;
   const phaseCOffset = spec.role === 'terminal_tension' ? 3.8 : span1Half * 0.9;
 
-  // Build structural lattice bars per tier
-  const latticeBars = useMemo(() => {
-    const bars: { from: [number, number, number]; to: [number, number, number]; t: number; shadow?: boolean }[] = [];
+  // Merge all 4 concrete piers, ~90 steel lattice bars + insulator hardware, and ~21–42 porcelain discs into 3 static draw calls
+  const { pierGeo, steelLatticeGeo, porcelainDiscsGeo } = useMemo(() => {
+    const tiers: { y: number; hw: number }[] = [
+      { y: 0.45, hw: halfBase },
+      { y: 4.0, hw: halfBase * 0.78 },
+      { y: 7.8, hw: halfBase * 0.56 },
+      { y: waistY, hw: 1.02 },
+      { y: arm1Y, hw: 0.88 },
+      { y: arm2Y, hw: 0.72 },
+    ];
+
+    const pierParts: GeometryPart[] = [
+      [-1, -1],
+      [1, -1],
+      [-1, 1],
+      [1, 1],
+    ].map(([sx, sz]) => ({
+      box: [0.92, 0.76, 0.92],
+      position: [sx * halfBase, 0.38, sz * halfBase],
+    }));
+
+    const bars: { from: [number, number, number]; to: [number, number, number]; t: number }[] = [];
     const signs: [number, number][] = [
       [-1, -1],
       [1, -1],
@@ -268,16 +269,13 @@ const LatticeTransmissionTower: React.FC<{
     for (let ti = 0; ti < tiers.length - 1; ti++) {
       const a = tiers[ti];
       const b = tiers[ti + 1];
-      // 4 main corner legs
       for (const [sx, sz] of signs) {
         bars.push({
           from: [sx * a.hw, a.y, sz * a.hw],
           to: [sx * b.hw, b.y, sz * b.hw],
           t: ti < 3 ? 0.16 : 0.13,
-          shadow: true,
         });
       }
-      // Horizontal perimeter girts + X diagonals on all 4 faces
       for (let f = 0; f < 4; f++) {
         const [sx1, sz1] = signs[f];
         const [sx2, sz2] = signs[(f + 1) % 4];
@@ -291,7 +289,6 @@ const LatticeTransmissionTower: React.FC<{
       }
     }
 
-    // Tapered latticed crossarm truss helper (left & right arms at armY)
     const addCrossarmTruss = (armY: number, shaftHw: number, tipX: number, rootHeight: number) => {
       for (const side of [-1, 1]) {
         const rx = side * shaftHw;
@@ -302,13 +299,11 @@ const LatticeTransmissionTower: React.FC<{
         const botRootB: [number, number, number] = [rx, armY, -shaftHw];
         const tipPt: [number, number, number] = [tx, armY + 0.15, 0];
 
-        // 4 tapered chord members meeting at crossarm tip
-        bars.push({ from: botRootF, to: tipPt, t: 0.1, shadow: true });
-        bars.push({ from: botRootB, to: tipPt, t: 0.1, shadow: true });
+        bars.push({ from: botRootF, to: tipPt, t: 0.1 });
+        bars.push({ from: botRootB, to: tipPt, t: 0.1 });
         bars.push({ from: topRootF, to: tipPt, t: 0.09 });
         bars.push({ from: topRootB, to: tipPt, t: 0.09 });
 
-        // Internal truss lacing mid-panel
         const mx = side * (shaftHw + (tipX - shaftHw) * 0.5);
         const mTopF: [number, number, number] = [mx, armY + rootHeight * 0.55, 0.18];
         const mTopB: [number, number, number] = [mx, armY + rootHeight * 0.55, -0.18];
@@ -319,7 +314,6 @@ const LatticeTransmissionTower: React.FC<{
         bars.push({ from: mBotF, to: mBotB, t: 0.065 });
         bars.push({ from: mTopF, to: mTopB, t: 0.065 });
       }
-      // Through-shaft upper cross-chord
       bars.push({ from: [-shaftHw, armY + rootHeight, 0.35], to: [shaftHw, armY + rootHeight, 0.35], t: 0.09 });
       bars.push({ from: [-shaftHw, armY + rootHeight, -0.35], to: [shaftHw, armY + rootHeight, -0.35], t: 0.09 });
     };
@@ -327,18 +321,97 @@ const LatticeTransmissionTower: React.FC<{
     addCrossarmTruss(arm1Y, 0.88, span1Half, 1.35);
     addCrossarmTruss(arm2Y, 0.72, span2Half, 1.15);
 
-    // Upper central bridge for Phase B suspension/dead-end + dual OPGW earth-wire peak spires
     const topHw = 0.72;
     for (const side of [-1, 1]) {
       const peakPt: [number, number, number] = [side * 2.15, peakY, 0];
-      bars.push({ from: [side * topHw, arm2Y, topHw], to: peakPt, t: 0.095, shadow: true });
-      bars.push({ from: [side * topHw, arm2Y, -topHw], to: peakPt, t: 0.095, shadow: true });
+      bars.push({ from: [side * topHw, arm2Y, topHw], to: peakPt, t: 0.095 });
+      bars.push({ from: [side * topHw, arm2Y, -topHw], to: peakPt, t: 0.095 });
       bars.push({ from: [0, arm2Y + 1.15, 0], to: peakPt, t: 0.08 });
     }
     bars.push({ from: [-2.15, peakY, 0], to: [2.15, peakY, 0], t: 0.075 });
 
-    return bars;
-  }, [arm1Y, arm2Y, halfBase, peakY, span1Half, span2Half, tiers, waistY]);
+    const steelParts: GeometryPart[] = bars.map((b) => {
+      const t = computeBarTransform(b.from, b.to);
+      return {
+        box: [b.t, t.len, b.t],
+        position: t.position,
+        rotation: t.rotation,
+      };
+    });
+
+    const porcelainParts: GeometryPart[] = [];
+    const appendInsulatorString = (
+      pos: [number, number, number],
+      rotX: number,
+      length = 1.55,
+      discCount = 7
+    ) => {
+      const mat = new THREE.Matrix4().makeTranslation(pos[0], pos[1], pos[2]);
+      if (rotX !== 0) {
+        mat.multiply(new THREE.Matrix4().makeRotationX(rotX));
+      }
+      const addSteelPart = (part: GeometryPart, localPos: [number, number, number]) => {
+        const p = new THREE.Vector3(...localPos).applyMatrix4(mat);
+        steelParts.push({ ...part, position: [p.x, p.y, p.z], rotation: [rotX, 0, 0] });
+      };
+      addSteelPart({ box: [0.14, 0.18, 0.14] }, [0, -0.08, 0]);
+      addSteelPart({ cylinder: [0.045, 0.045, length, 6] }, [0, -length / 2, 0]);
+      addSteelPart({ box: [0.18, 0.14, 0.28] }, [0, -length - 0.05, 0]);
+      for (let idx = 0; idx < discCount; idx++) {
+        const y = -0.22 - (idx / Math.max(1, discCount - 1)) * (length - 0.38);
+        const p = new THREE.Vector3(0, y, 0).applyMatrix4(mat);
+        porcelainParts.push({
+          cylinder: [0.19, 0.22, 0.085, 8],
+          position: [p.x, p.y, p.z],
+          rotation: [rotX, 0, 0],
+        });
+      }
+    };
+
+    const phaseAnchors: [number, number][] = isTension
+      ? [
+          [phaseAOffset, arm1Y + 0.12],
+          [0, arm2Y + 0.12],
+          [phaseCOffset, arm1Y + 0.12],
+        ]
+      : [
+          [phaseAOffset, arm1Y + 0.08],
+          [0, arm2Y + 0.08],
+          [phaseCOffset, arm1Y + 0.08],
+        ];
+
+    for (const [px, py] of phaseAnchors) {
+      if (isTension) {
+        appendInsulatorString([px, py, -0.15], -Math.PI / 2, 1.55, 7);
+        appendInsulatorString([px, py, 0.15], Math.PI / 2, 1.55, 7);
+      } else {
+        appendInsulatorString([px, py, 0], 0, 1.55, 7);
+      }
+    }
+
+    return {
+      pierGeo: mergeStaticParts(pierParts),
+      steelLatticeGeo: mergeStaticParts(steelParts),
+      porcelainDiscsGeo: mergeStaticParts(porcelainParts),
+    };
+  }, [arm1Y, arm2Y, halfBase, isTension, peakY, phaseAOffset, phaseCOffset, span1Half, span2Half, waistY]);
+
+  useEffect(() => {
+    return () => {
+      pierGeo.dispose();
+      steelLatticeGeo.dispose();
+      porcelainDiscsGeo.dispose();
+    };
+  }, [pierGeo, steelLatticeGeo, porcelainDiscsGeo]);
+
+  const pierMat = useMemo(() => getCachedStandardMaterial('tower_pier_conc', { color: '#71717A', roughness: 0.92 }), []);
+  const signMat = useMemo(() => new THREE.MeshBasicMaterial({ map: idSignTex }), [idSignTex]);
+
+  useEffect(() => {
+    return () => {
+      signMat.dispose();
+    };
+  }, [signMat]);
 
   return (
     <group position={localPos} rotation={[0, spec.rotationY, 0]}>
@@ -348,105 +421,36 @@ const LatticeTransmissionTower: React.FC<{
         <primitive object={gravelMat} attach="material" />
       </mesh>
 
-      {/* 4 Reinforced Concrete Pier Footings */}
-      {[
-        [-1, -1],
-        [1, -1],
-        [-1, 1],
-        [1, 1],
-      ].map(([sx, sz], fi) => (
-        <mesh key={fi} position={[sx * halfBase, 0.38, sz * halfBase]} castShadow receiveShadow>
-          <boxGeometry args={[0.92, 0.76, 0.92]} />
-          <meshStandardMaterial color="#71717A" roughness={0.92} />
-        </mesh>
-      ))}
+      {/* Merged 4 Concrete Pier Footings, Full Steel Lattice Frame + Hardware, and Porcelain Discs */}
+      <mesh geometry={pierGeo} material={pierMat} castShadow receiveShadow />
+      <mesh geometry={steelLatticeGeo} material={steelMat} castShadow />
+      <mesh geometry={porcelainDiscsGeo} material={porcelainMat} />
 
-      {/* Structural Steel Lattice Frame, Tapered Crossarms & Earth Peaks */}
-      {latticeBars.map((bar, bi) => (
-        <LatticeBar
-          key={bi}
-          from={bar.from}
-          to={bar.to}
-          thickness={bar.t}
-          material={steelMat}
-          castShadow={bar.shadow}
-        />
-      ))}
-
-      {/* Insulator Hardware & Yoke Fittings */}
-      {isTension ? (
-        <>
-          {/* Double-side Dead-End Tension Strings for Phase A, Phase B, Phase C */}
-          {[
-            [phaseAOffset, arm1Y + 0.12],
-            [0, arm2Y + 0.12],
-            [phaseCOffset, arm1Y + 0.12],
-          ].map(([px, py], idx) => (
-            <group key={`tens_${idx}`} position={[px, py, 0]}>
-              <HvInsulatorString
-                position={[0, 0, -0.15]}
-                rotation={[-Math.PI / 2, 0, 0]}
-                length={1.55}
-                discCount={7}
-                porcelainMat={porcelainMat}
-                steelMat={steelMat}
-              />
-              <HvInsulatorString
-                position={[0, 0, 0.15]}
-                rotation={[Math.PI / 2, 0, 0]}
-                length={1.55}
-                discCount={7}
-                porcelainMat={porcelainMat}
-                steelMat={steelMat}
-              />
-              {/* Under-arm jumper loop linking north & south dead-ends */}
-              <Line
-                points={[
-                  [0, 0, -1.65],
-                  [0, -0.75, 0],
-                  [0, 0, 1.65],
-                ]}
-                color="#94A3B8"
-                lineWidth={2.0}
-              />
-            </group>
-          ))}
-        </>
-      ) : (
-        <>
-          {/* Vertical Suspension I-Strings for Phase A, Phase B, Phase C */}
-          <HvInsulatorString
-            position={[phaseAOffset, arm1Y + 0.08, 0]}
-            length={1.55}
-            discCount={7}
-            porcelainMat={porcelainMat}
-            steelMat={steelMat}
+      {/* Under-arm jumper loops on tension towers */}
+      {isTension &&
+        [
+          [phaseAOffset, arm1Y + 0.12],
+          [0, arm2Y + 0.12],
+          [phaseCOffset, arm1Y + 0.12],
+        ].map(([px, py], idx) => (
+          <Line
+            key={`tens_${idx}`}
+            points={[
+              [px, py, -1.65],
+              [px, py - 0.75, 0],
+              [px, py, 1.65],
+            ]}
+            color="#94A3B8"
+            lineWidth={2.0}
           />
-          <HvInsulatorString
-            position={[0, arm2Y + 0.08, 0]}
-            length={1.55}
-            discCount={7}
-            porcelainMat={porcelainMat}
-            steelMat={steelMat}
-          />
-          <HvInsulatorString
-            position={[phaseCOffset, arm1Y + 0.08, 0]}
-            length={1.55}
-            discCount={7}
-            porcelainMat={porcelainMat}
-            steelMat={steelMat}
-          />
-        </>
-      )}
+        ))}
 
       {/* Tower Identification & HV Warning Plate */}
-      <mesh position={[0, 2.8, halfBase * 0.86]}>
+      <mesh position={[0, 2.8, halfBase * 0.86]} material={signMat}>
         <planeGeometry args={[1.95, 0.95]} />
-        <meshBasicMaterial map={idSignTex} />
       </mesh>
-      <mesh position={[0, 2.8, -halfBase * 0.86]} rotation={[0, Math.PI, 0]}>
+      <mesh position={[0, 2.8, -halfBase * 0.86]} rotation={[0, Math.PI, 0]} material={signMat}>
         <planeGeometry args={[1.95, 0.95]} />
-        <meshBasicMaterial map={idSignTex} />
       </mesh>
     </group>
   );
@@ -628,13 +632,50 @@ export const SubstationModel: React.FC<{ gridOnline: boolean }> = ({ gridOnline 
   const stuccoMat = useMemo(() => getStuccoMaterial('#D4D8DD'), []);
   const copperMat = useMemo(() => getCopperMaterial(), []);
   const porcelainMat = useMemo(() => getPorcelainInsulatorMaterial(), []);
+  // Cached globally by getSafetySignTexture — never dispose here
   const dangerTex = useMemo(() => getSafetySignTexture('DANGER 132/15 kV', 'EEU SUBSTATION'), []);
+
+  const fenceMeshMat = useMemo(
+    () =>
+      getCachedStandardMaterial('substation_fence', {
+        color: '#64748B',
+        transparent: true,
+        opacity: 0.38,
+        metalness: 0.65,
+        roughness: 0.4,
+      }),
+    []
+  );
+  const concretePadMat = useMemo(
+    () => getCachedStandardMaterial('concrete_pad_64748b', { color: '#64748B', roughness: 0.9 }),
+    []
+  );
+  const breakerMat = useMemo(
+    () => getCachedStandardMaterial('breaker_475569', { color: '#475569', roughness: 0.48 }),
+    []
+  );
+  const deadEndGeo = useMemo(() => {
+    const parts: GeometryPart[] = [
+      { box: [0.14, 0.18, 0.14], position: [0, -0.08, 0] },
+      { cylinder: [0.045, 0.045, 1.15, 6], position: [0, -0.575, 0] },
+      { box: [0.18, 0.14, 0.28], position: [0, -1.2, 0] },
+    ];
+    return mergeStaticParts(parts);
+  }, []);
+  const deadEndPorcelainGeo = useMemo(() => {
+    const parts: GeometryPart[] = Array.from({ length: 5 }).map((_, idx) => ({
+      cylinder: [0.19, 0.22, 0.085, 8],
+      position: [0, -0.22 - (idx / 4) * (1.15 - 0.38), 0],
+    }));
+    return mergeStaticParts(parts);
+  }, []);
 
   useEffect(() => {
     return () => {
-      dangerTex.dispose();
+      deadEndGeo.dispose();
+      deadEndPorcelainGeo.dispose();
     };
-  }, [dangerTex]);
+  }, [deadEndGeo, deadEndPorcelainGeo]);
 
   // Phase X alignments matching T4 -> North Gantry [-3.8, 0, +3.8]
   const phaseXs = [-3.8, 0, 3.8];
@@ -655,10 +696,14 @@ export const SubstationModel: React.FC<{ gridOnline: boolean }> = ({ gridOnline 
         [13.2, -7.8, 10.8, 0.1, 0],
         [13.2, 7.8, 10.8, 0.1, 0],
       ].map(([fx, fz, len, thick, rotY], i) => (
-        <mesh key={i} position={[fx, 1.35, fz]} rotation={[0, rotY, 0]}>
-          <boxGeometry args={[thick, 2.3, len]} />
-          <meshStandardMaterial color="#64748B" transparent opacity={0.38} metalness={0.65} roughness={0.4} />
-        </mesh>
+        <mesh
+          key={i}
+          position={[fx, 1.35, fz]}
+          rotation={[0, rotY, 0]}
+          scale={[thick, 2.3, len]}
+          geometry={UNIT_BOX_GEO}
+          material={fenceMeshMat}
+        />
       ))}
       {[
         [-13.2, -13.2],
@@ -668,10 +713,12 @@ export const SubstationModel: React.FC<{ gridOnline: boolean }> = ({ gridOnline 
         [13.2, -2.4],
         [13.2, 2.4],
       ].map(([px, pz], i) => (
-        <mesh key={i} position={[px, 1.4, pz]} castShadow>
-          <cylinderGeometry args={[0.09, 0.09, 2.6, 8]} />
-          <primitive object={steelMat} attach="material" />
-        </mesh>
+        <mesh
+          key={i}
+          position={[px, 1.4, pz]}
+          geometry={getSharedCylinderGeometry(0.09, 0.09, 2.6, 6)}
+          material={steelMat}
+        />
       ))}
 
       {/* Substation Safety Warning Sign at East Gate */}
@@ -684,7 +731,6 @@ export const SubstationModel: React.FC<{ gridOnline: boolean }> = ({ gridOnline 
       <group position={[0, 0, -12.0]}>
         {[-5.4, 5.4].map((gx, i) => (
           <group key={`ng_${i}`} position={[gx, 0, 0]}>
-            {/* A-frame double lattice columns */}
             {[-0.48, 0.48].map((ox, oi) =>
               [-0.48, 0.48].map((oz, ozi) => (
                 <LatticeBar
@@ -707,16 +753,17 @@ export const SubstationModel: React.FC<{ gridOnline: boolean }> = ({ gridOnline 
               );
             })}
             {/* Lightning Earth Shield Lattice Peak Spire */}
-            <mesh position={[gx > 0 ? -1.2 : 1.2, 11.8, 0]} castShadow>
-              <cylinderGeometry args={[0.05, 0.14, 3.2, 6]} />
-              <primitive object={steelMat} attach="material" />
-            </mesh>
+            <mesh
+              position={[gx > 0 ? -1.2 : 1.2, 11.8, 0]}
+              geometry={getSharedCylinderGeometry(0.05, 0.14, 3.2, 6)}
+              material={steelMat}
+            />
           </group>
         ))}
         {/* Open-lattice Gantry Cross-Bridge */}
         <LatticeBar from={[-5.7, 10.0, -0.35]} to={[5.7, 10.0, -0.35]} thickness={0.11} material={steelMat} castShadow />
         <LatticeBar from={[-5.7, 10.0, 0.35]} to={[5.7, 10.0, 0.35]} thickness={0.11} material={steelMat} castShadow />
-        <LatticeBar from={[-5.7, 10.65, 0]} to={[5.7, 10.65, 0]} thickness={0.11} material={steelMat} castShadow />
+        <LatticeBar from={[-5.7, 10.65, 0]} to={[5.7, 10.65, 0]} thickness={0.11} material={steelMat} />
         {[-4.2, -2.1, 0, 2.1, 4.2].map((tx, ti) => (
           <React.Fragment key={`tb_${ti}`}>
             <LatticeBar from={[tx, 10.0, -0.35]} to={[tx, 10.65, 0]} thickness={0.07} material={steelMat} />
@@ -725,16 +772,10 @@ export const SubstationModel: React.FC<{ gridOnline: boolean }> = ({ gridOnline 
         ))}
         {phaseXs.map((px, i) => (
           <group key={`gant_ins_${i}`} position={[px, 10.2, 0]}>
-            {/* Dead-end horizontal tension string facing north (-Z) */}
-            <HvInsulatorString
-              position={[0, 0, -0.25]}
-              rotation={[-Math.PI / 2, 0, 0]}
-              length={1.15}
-              discCount={5}
-              porcelainMat={porcelainMat}
-              steelMat={steelMat}
-            />
-            {/* Down-dropper bare metallic conductor to Surge Arrester */}
+            <group position={[0, 0, -0.25]} rotation={[-Math.PI / 2, 0, 0]}>
+              <mesh geometry={deadEndGeo} material={steelMat} />
+              <mesh geometry={deadEndPorcelainGeo} material={porcelainMat} />
+            </group>
             <CatenaryConductorTube
               points={[
                 [0, 0, 0.25],
@@ -753,82 +794,89 @@ export const SubstationModel: React.FC<{ gridOnline: boolean }> = ({ gridOnline 
       {phaseXs.map((px, i) => (
         <group key={`bay_${i}`} position={[px, 0.28, 0]}>
           {/* Bay 2: Surge Arrester Column (z = -9.6) */}
-          <mesh position={[0, 0.85, -9.6]} castShadow>
-            <cylinderGeometry args={[0.16, 0.2, 1.7, 8]} />
-            <primitive object={steelMat} attach="material" />
-          </mesh>
+          <mesh
+            position={[0, 0.85, -9.6]}
+            geometry={getSharedCylinderGeometry(0.16, 0.2, 1.7, 8)}
+            material={steelMat}
+          />
           <PorcelainBushing position={[0, 1.7, -9.6]} height={1.35} radius={0.12} />
 
           {/* Bay 3: Horizontal Disconnect Switch (z = -7.0) — opens visibly on Grid Outage */}
-          <mesh position={[0, 0.95, -7.0]} castShadow>
-            <boxGeometry args={[0.28, 1.9, 1.1]} />
-            <primitive object={steelMat} attach="material" />
-          </mesh>
+          <mesh
+            position={[0, 0.95, -7.0]}
+            scale={[0.28, 1.9, 1.1]}
+            geometry={UNIT_BOX_GEO}
+            material={steelMat}
+          />
           <PorcelainBushing position={[0, 1.9, -7.38]} height={1.15} radius={0.09} />
           <PorcelainBushing position={[0, 1.9, -6.62]} height={1.15} radius={0.09} />
           <mesh
             position={[0, gridOnline ? 3.06 : 3.42, -7.0]}
             rotation={[gridOnline ? 0 : -0.62, 0, 0]}
-          >
-            <boxGeometry args={[0.07, 0.08, 0.95]} />
-            <primitive object={copperMat} attach="material" />
-          </mesh>
+            scale={[0.07, 0.08, 0.95]}
+            geometry={UNIT_BOX_GEO}
+            material={copperMat}
+          />
 
           {/* Bay 4: SF6 Circuit Breaker Pole (z = -4.3) */}
-          <mesh position={[0, 1.05, -4.3]} castShadow>
-            <boxGeometry args={[0.56, 1.65, 0.68]} />
-            <meshStandardMaterial color="#475569" roughness={0.48} />
-          </mesh>
+          <mesh
+            position={[0, 1.05, -4.3]}
+            scale={[0.56, 1.65, 0.68]}
+            geometry={UNIT_BOX_GEO}
+            material={breakerMat}
+          />
           <PorcelainBushing position={[0, 1.88, -4.45]} height={1.18} radius={0.1} rotation={[-0.22, 0, 0]} />
           <PorcelainBushing position={[0, 1.88, -4.15]} height={1.18} radius={0.1} rotation={[0.22, 0, 0]} />
 
           {/* Bay 5: CT / VT Instrument Transformer Column (z = -1.8) */}
-          <mesh position={[0, 0.95, -1.8]} castShadow>
-            <cylinderGeometry args={[0.14, 0.18, 1.9, 8]} />
-            <primitive object={steelMat} attach="material" />
-          </mesh>
+          <mesh
+            position={[0, 0.95, -1.8]}
+            geometry={getSharedCylinderGeometry(0.14, 0.18, 1.9, 8)}
+            material={steelMat}
+          />
           <PorcelainBushing position={[0, 1.9, -1.8]} height={1.15} radius={0.12} />
 
-          {/* Overhead Tubular Aluminum Busbar Spine connecting Bays 2->5 at uniform height y=3.06 */}
-          <mesh position={[0, 3.06, -5.6]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.055, 0.055, 8.2, 8]} />
-            <primitive object={steelMat} attach="material" />
-          </mesh>
-          {/* Vertical riser up to Cross-Busbar (y=3.06 -> y=3.55) */}
-          <mesh position={[0, 3.3, -1.5]}>
-            <cylinderGeometry args={[0.04, 0.04, 0.5, 6]} />
-            <primitive object={steelMat} attach="material" />
-          </mesh>
+          {/* Overhead Tubular Aluminum Busbar Spine connecting Bays 2->5 */}
+          <mesh
+            position={[0, 3.06, -5.6]}
+            rotation={[Math.PI / 2, 0, 0]}
+            geometry={getSharedCylinderGeometry(0.055, 0.055, 8.2, 6)}
+            material={steelMat}
+          />
+          <mesh
+            position={[0, 3.3, -1.5]}
+            geometry={getSharedCylinderGeometry(0.04, 0.04, 0.5, 6)}
+            material={steelMat}
+          />
         </group>
       ))}
 
       {/* Cross-Busbars linking the 3 Phases to the 2 Main Power Transformers */}
       {[-1.5, -0.6, 0.3].map((bz, bi) => (
-        <mesh key={`xbus_${bi}`} position={[0, 3.55, bz]} rotation={[0, 0, Math.PI / 2]}>
-          <cylinderGeometry args={[0.05, 0.05, 9.6, 8]} />
-          <primitive object={steelMat} attach="material" />
-        </mesh>
+        <mesh
+          key={`xbus_${bi}`}
+          position={[0, 3.55, bz]}
+          rotation={[0, 0, Math.PI / 2]}
+          geometry={getSharedCylinderGeometry(0.05, 0.05, 9.6, 6)}
+          material={steelMat}
+        />
       ))}
 
       {/* BAY 6: Two Main Power Transformer Bays (z = +2.8, x = ±3.2) */}
       {[-3.2, 3.2].map((txX, bayIdx) => (
         <group key={bayIdx} position={[txX, 0.28, 2.8]}>
-          <mesh position={[0, 0.14, 0]} receiveShadow>
-            <boxGeometry args={[4.4, 0.28, 3.8]} />
-            <meshStandardMaterial color="#64748B" roughness={0.9} />
-          </mesh>
-          <mesh position={[0, 1.6, 0]} castShadow>
-            <boxGeometry args={[2.3, 2.6, 1.9]} />
-            <primitive object={tankMat} attach="material" />
-          </mesh>
-          {/* Radiator Cooling Fin Banks */}
+          <mesh position={[0, 0.14, 0]} scale={[4.4, 0.28, 3.8]} geometry={UNIT_BOX_GEO} material={concretePadMat} receiveShadow />
+          <mesh position={[0, 1.6, 0]} scale={[2.3, 2.6, 1.9]} geometry={UNIT_BOX_GEO} material={tankMat} castShadow />
           {[-1.38, 1.38].map((rx, ri) => (
             <group key={ri} position={[rx, 1.58, 0]}>
               {[-0.6, -0.3, 0, 0.3, 0.6].map((fz, fi) => (
-                <mesh key={fi} position={[0, 0, fz]} castShadow>
-                  <boxGeometry args={[0.42, 2.1, 0.07]} />
-                  <primitive object={steelMat} attach="material" />
-                </mesh>
+                <mesh
+                  key={fi}
+                  position={[0, 0, fz]}
+                  scale={[0.42, 2.1, 0.07]}
+                  geometry={UNIT_BOX_GEO}
+                  material={steelMat}
+                />
               ))}
             </group>
           ))}
@@ -1295,11 +1343,11 @@ export const WindTurbineModel: React.FC<{
   }, [bladeGeo, tipGeo]);
 
   useFrame((_, delta) => {
-    if (!rotorRef.current) return;
+    if (!isPlaying || !rotorRef.current) return;
     const rpm = step.windRotorRpm ?? 0;
     if (rpm <= 0.05) return;
     const dt = Math.min(delta, 0.05);
-    const radPerSec = (rpm / 60) * Math.PI * 2 * (isPlaying ? Math.min(2.2, 0.7 + speedMult * 0.2) : 0.45);
+    const radPerSec = (rpm / 60) * Math.PI * 2 * Math.min(2.2, 0.7 + speedMult * 0.2);
     rotorRef.current.rotation.z -= radPerSec * dt;
   });
 
@@ -1437,12 +1485,125 @@ export const WindTurbineModel: React.FC<{
   );
 };
 
-// 6. Solar PV Array Park (20 Tilted Monocrystalline Tables + Combiner Boxes + 2 Inverter Skids, solar_pv_park at [-40, 0, +76], 40m x 28m)
+// 6. Solar PV Array Park (20 Tilted Monocrystalline Tables + Combiner Boxes + 2 Inverter Skids, batched into 8 draw calls)
 export const SolarPvParkModel: React.FC<{ step: HourlySimulationStep }> = ({ step }) => {
   const pvActive = step.pvGenerationKw > 1;
   const pvMat = useMemo(() => getSolarPanelMaterial(pvActive), [pvActive]);
   const gravelMat = useMemo(() => getGravelPadMaterial(), []);
   const steelMat = useMemo(() => getGalvanizedSteelMaterial(), []);
+  const fenceMat = useMemo(
+    () =>
+      getCachedStandardMaterial('pv_park_fence', {
+        color: '#64748B',
+        transparent: true,
+        opacity: 0.35,
+        metalness: 0.6,
+        roughness: 0.4,
+      }),
+    []
+  );
+  const concreteMat = useMemo(
+    () => getCachedStandardMaterial('pv_park_conc', { color: '#64748B', roughness: 0.9 }),
+    []
+  );
+  const kioskMat = useMemo(
+    () => getCachedStandardMaterial('pv_park_kiosk', { color: '#E2E8F0', roughness: 0.42, metalness: 0.35 }),
+    []
+  );
+  const combinerMat = useMemo(
+    () => getCachedStandardMaterial('pv_park_combiner', { color: '#E2E8F0', roughness: 0.4, metalness: 0.3 }),
+    []
+  );
+  const redSwitchMat = useMemo(
+    () => getCachedStandardMaterial('pv_park_red', { color: '#DC2626', roughness: 0.4 }),
+    []
+  );
+  const bollardMat = useMemo(
+    () => getCachedStandardMaterial('safety_bollard_yellow', { color: '#EAB308', roughness: 0.4 }),
+    []
+  );
+
+  const { fenceGeo, footingGeo, steelGeo, pvGeo, combinerGeo, bollardGeo } = useMemo(() => {
+    const fenceParts: GeometryPart[] = [
+      [-19.0, 0, 26.0, 0],
+      [19.0, 0, 26.0, 0],
+      [0, 13.0, 38.0, Math.PI / 2],
+      [-10.5, -13.0, 17.0, Math.PI / 2],
+      [10.5, -13.0, 17.0, Math.PI / 2],
+    ].map(([fx, fz, len, ry]) => ({
+      box: [0.06, 1.7, len],
+      position: [fx, 0.95, fz],
+      rotation: [0, ry, 0],
+    }));
+
+    const footingParts: GeometryPart[] = [];
+    const steelParts: GeometryPart[] = [];
+    const pvParts: GeometryPart[] = [];
+    const combinerParts: GeometryPart[] = [];
+
+    const zRows = [-8.4, -2.8, 2.8, 8.4];
+    const xCols = [-13.5, -6.75, 0, 6.75, 13.5];
+
+    for (const rz of zRows) {
+      for (let ci = 0; ci < xCols.length; ci++) {
+        const rx = xCols[ci];
+        for (const px of [-1.7, 1.7]) {
+          footingParts.push({ box: [0.42, 0.24, 0.42], position: [rx + px, 0.3, rz] });
+          steelParts.push({ cylinder: [0.075, 0.08, 1.38, 8], position: [rx + px, 0.9, rz] });
+          const brace = computeBarTransform([rx + px, 0.53, rz - 0.55], [rx + px, 1.43, rz]);
+          steelParts.push({
+            box: [0.055, brace.len, 0.055],
+            position: brace.position,
+            rotation: brace.rotation,
+          });
+        }
+        steelParts.push({
+          cylinder: [0.065, 0.065, 4.4, 8],
+          position: [rx, 1.5, rz],
+          rotation: [0, 0, Math.PI / 2],
+        });
+        steelParts.push({
+          box: [5.5, 0.09, 3.5],
+          position: [rx, 1.6, rz],
+          rotation: [0.22, 0, 0],
+        });
+        // Tilted PV surface offset by [0, 0.06, 0] in table local rotated space
+        pvParts.push({
+          box: [5.3, 0.035, 3.3],
+          position: [rx, 1.6 + 0.06 * Math.cos(0.22), rz + 0.06 * Math.sin(0.22)],
+          rotation: [0.22, 0, 0],
+        });
+        if (ci === 4) {
+          combinerParts.push({ box: [0.42, 0.52, 0.28], position: [rx + 2.3, 1.18, rz + 0.35] });
+        }
+      }
+    }
+
+    const bollardParts: GeometryPart[] = [-5.2, 5.2].map((bx) => ({
+      cylinder: [0.08, 0.08, 0.9, 8],
+      position: [bx, 0.55, -12.6],
+    }));
+
+    return {
+      fenceGeo: mergeStaticParts(fenceParts),
+      footingGeo: mergeStaticParts(footingParts),
+      steelGeo: mergeStaticParts(steelParts),
+      pvGeo: mergeStaticParts(pvParts),
+      combinerGeo: mergeStaticParts(combinerParts),
+      bollardGeo: mergeStaticParts(bollardParts),
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      fenceGeo.dispose();
+      footingGeo.dispose();
+      steelGeo.dispose();
+      pvGeo.dispose();
+      combinerGeo.dispose();
+      bollardGeo.dispose();
+    };
+  }, [fenceGeo, footingGeo, steelGeo, pvGeo, combinerGeo, bollardGeo]);
 
   return (
     <group>
@@ -1450,86 +1611,19 @@ export const SolarPvParkModel: React.FC<{ step: HourlySimulationStep }> = ({ ste
         <boxGeometry args={[38.4, 0.18, 26.4]} />
         <primitive object={gravelMat} attach="material" />
       </mesh>
-      {/* Low perimeter wire-mesh fence panels */}
-      {[
-        [-19.0, 0, 26.0, 0],
-        [19.0, 0, 26.0, 0],
-        [0, 13.0, 38.0, Math.PI / 2],
-        [-10.5, -13.0, 17.0, Math.PI / 2],
-        [10.5, -13.0, 17.0, Math.PI / 2],
-      ].map(([fx, fz, len, ry], i) => (
-        <mesh key={i} position={[fx, 0.95, fz]} rotation={[0, ry, 0]}>
-          <boxGeometry args={[0.06, 1.7, len]} />
-          <meshStandardMaterial color="#64748B" transparent opacity={0.35} metalness={0.6} roughness={0.4} />
-        </mesh>
-      ))}
+      <mesh geometry={fenceGeo} material={fenceMat} />
+      <mesh geometry={footingGeo} material={concreteMat} receiveShadow />
+      <mesh geometry={steelGeo} material={steelMat} castShadow />
+      <mesh geometry={pvGeo} material={pvMat} />
+      <mesh geometry={combinerGeo} material={combinerMat} />
+      <mesh geometry={bollardGeo} material={bollardMat} />
 
-      {[-8.4, -2.8, 2.8, 8.4].map((rz, ri) =>
-        [-13.5, -6.75, 0, 6.75, 13.5].map((rx, ci) => (
-          <group key={`${ri}_${ci}`} position={[rx, 0.18, rz]}>
-            {[-1.7, 1.7].map((px, pi) => (
-              <React.Fragment key={pi}>
-                {/* Concrete footing pier */}
-                <mesh position={[px, 0.12, 0]} receiveShadow>
-                  <boxGeometry args={[0.42, 0.24, 0.42]} />
-                  <meshStandardMaterial color="#64748B" roughness={0.9} />
-                </mesh>
-                {/* Vertical galvanized stanchion */}
-                <mesh position={[px, 0.72, 0]} castShadow>
-                  <cylinderGeometry args={[0.075, 0.08, 1.38, 8]} />
-                  <primitive object={steelMat} attach="material" />
-                </mesh>
-                {/* Rear angled brace */}
-                <LatticeBar
-                  from={[px, 0.35, -0.55]}
-                  to={[px, 1.25, 0]}
-                  thickness={0.055}
-                  material={steelMat}
-                />
-              </React.Fragment>
-            ))}
-            <mesh position={[0, 1.32, 0]} rotation={[0, 0, Math.PI / 2]}>
-              <cylinderGeometry args={[0.065, 0.065, 4.4, 8]} />
-              <primitive object={steelMat} attach="material" />
-            </mesh>
-            <group position={[0, 1.42, 0]} rotation={[0.22, 0, 0]}>
-              <mesh castShadow receiveShadow>
-                <boxGeometry args={[5.5, 0.09, 3.5]} />
-                <primitive object={steelMat} attach="material" />
-              </mesh>
-              <mesh position={[0, 0.06, 0]}>
-                <boxGeometry args={[5.3, 0.035, 3.3]} />
-                <primitive object={pvMat} attach="material" />
-              </mesh>
-            </group>
-            {ci === 4 && (
-              <mesh position={[2.3, 1.0, 0.35]} castShadow>
-                <boxGeometry args={[0.42, 0.52, 0.28]} />
-                <meshStandardMaterial color="#E2E8F0" roughness={0.4} metalness={0.3} />
-              </mesh>
-            )}
-          </group>
-        ))
-      )}
-
-      {/* Dual Central Inverter & AC Step-Up Kiosks at north gate + protective bollards */}
+      {/* Dual Central Inverter & AC Step-Up Kiosks at north gate */}
       {[-3.2, 3.2].map((ix, i) => (
         <group key={i} position={[ix, 1.1, -11.6]}>
-          <mesh castShadow>
-            <boxGeometry args={[2.2, 1.9, 1.8]} />
-            <meshStandardMaterial color="#E2E8F0" roughness={0.42} metalness={0.35} />
-          </mesh>
-          <mesh position={[0, 0.15, -0.92]}>
-            <boxGeometry args={[0.35, 0.32, 0.08]} />
-            <meshStandardMaterial color="#DC2626" roughness={0.4} />
-          </mesh>
+          <mesh scale={[2.2, 1.9, 1.8]} geometry={UNIT_BOX_GEO} material={kioskMat} castShadow />
+          <mesh position={[0, 0.15, -0.92]} scale={[0.35, 0.32, 0.08]} geometry={UNIT_BOX_GEO} material={redSwitchMat} />
         </group>
-      ))}
-      {[-5.2, 5.2].map((bx, bi) => (
-        <mesh key={bi} position={[bx, 0.55, -12.6]} castShadow>
-          <cylinderGeometry args={[0.08, 0.08, 0.9, 8]} />
-          <meshStandardMaterial color="#EAB308" roughness={0.4} />
-        </mesh>
       ))}
     </group>
   );
@@ -1683,33 +1777,37 @@ const ServiceFleetVehicle: React.FC<{
   position: [number, number, number];
   rotationY?: number;
   color?: string;
-}> = ({ position, rotationY = 0, color = '#F8FAFC' }) => (
-  <group position={position} rotation={[0, rotationY, 0]}>
-    <mesh position={[0, 0.48, 0]} castShadow>
-      <boxGeometry args={[1.7, 0.54, 3.85]} />
-      <meshStandardMaterial color={color} roughness={0.32} metalness={0.38} />
-    </mesh>
-    <mesh position={[0, 0.96, -0.15]} castShadow>
-      <boxGeometry args={[1.5, 0.5, 2.15]} />
-      <meshStandardMaterial color={color} roughness={0.34} metalness={0.35} />
-    </mesh>
-    <mesh position={[0, 0.98, -0.15]}>
-      <boxGeometry args={[1.54, 0.34, 2.2]} />
-      <meshStandardMaterial color="#1E293B" roughness={0.14} metalness={0.55} />
-    </mesh>
-    {[
-      [-0.78, 0.28, 1.15],
-      [0.78, 0.28, 1.15],
-      [-0.78, 0.28, -1.15],
-      [0.78, 0.28, -1.15],
-    ].map(([wx, wy, wz], i) => (
-      <mesh key={i} position={[wx, wy, wz]} rotation={[0, 0, Math.PI / 2]} castShadow>
-        <cylinderGeometry args={[0.27, 0.27, 0.2, 10]} />
-        <meshStandardMaterial color="#111827" roughness={0.85} />
-      </mesh>
-    ))}
-  </group>
-);
+}> = ({ position, rotationY = 0, color = '#F8FAFC' }) => {
+  const bodyMat = useMemo(
+    () => getCachedStandardMaterial(`fleet_body_${color}`, { color, roughness: 0.32, metalness: 0.38 }),
+    [color]
+  );
+  const glassMat = useMemo(
+    () => getCachedStandardMaterial('veh_glass_1e293b', { color: '#1E293B', roughness: 0.14, metalness: 0.55 }),
+    []
+  );
+  const tireMat = useMemo(
+    () => getCachedStandardMaterial('veh_tire_111827', { color: '#111827', roughness: 0.85 }),
+    []
+  );
+  const wheelGeo = useMemo(() => getSharedCylinderGeometry(0.27, 0.27, 0.2, 8), []);
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, 0.48, 0]} scale={[1.7, 0.54, 3.85]} geometry={UNIT_BOX_GEO} material={bodyMat} castShadow />
+      <mesh position={[0, 0.96, -0.15]} scale={[1.5, 0.5, 2.15]} geometry={UNIT_BOX_GEO} material={bodyMat} />
+      <mesh position={[0, 0.98, -0.15]} scale={[1.54, 0.34, 2.2]} geometry={UNIT_BOX_GEO} material={glassMat} />
+      {[
+        [-0.78, 0.28, 1.15],
+        [0.78, 0.28, 1.15],
+        [-0.78, 0.28, -1.15],
+        [0.78, 0.28, -1.15],
+      ].map(([wx, wy, wz], i) => (
+        <mesh key={i} position={[wx, wy, wz]} rotation={[0, 0, Math.PI / 2]} geometry={wheelGeo} material={tireMat} />
+      ))}
+    </group>
+  );
+};
 
 // 8. G+1 (2-Storey) Central AI Microgrid Control Station + Service Courtyard (control_centre at [-22, 0, -22], 20m x 16m compound)
 export const ControlCentreModel: React.FC<{
@@ -1997,15 +2095,15 @@ export const SensorNodeModel: React.FC<{
   sensorKind: SensorKind;
   statusColor: string;
   windSpeedMs?: number;
-}> = ({ sensorKind, statusColor, windSpeedMs = 4 }) => {
+  isPlaying?: boolean;
+}> = ({ sensorKind, statusColor, windSpeedMs = 4, isPlaying = true }) => {
   const steelMat = useMemo(() => getGalvanizedSteelMaterial(), []);
   const concreteMat = useMemo(() => getSpunConcretePoleMaterial(), []);
   const anemRef = useRef<THREE.Group>(null);
 
   useFrame((_, delta) => {
-    if (anemRef.current && windSpeedMs > 0.2) {
-      anemRef.current.rotation.y += Math.min(delta, 0.05) * (1.2 + windSpeedMs * 0.45);
-    }
+    if (!isPlaying || !anemRef.current || windSpeedMs <= 0.2) return;
+    anemRef.current.rotation.y += Math.min(delta, 0.05) * (1.2 + windSpeedMs * 0.45);
   });
 
   if (sensorKind === 'weather_station') {
@@ -2144,30 +2242,38 @@ export const SensorNodeModel: React.FC<{
   );
 };
 
+const spoolRackPorcelainGeoCache = new Map<number, THREE.BufferGeometry>();
+
+function getSpoolRackPorcelainGeo(spacing: number): THREE.BufferGeometry {
+  const key = Math.round(spacing * 100);
+  const existing = spoolRackPorcelainGeoCache.get(key);
+  if (existing) return existing;
+  const merged = mergeStaticParts(
+    [0, 1, 2, 3].map((idx) => ({
+      cylinder: [0.036, 0.036, 0.075, 8],
+      position: [0, 0.33 - idx * spacing, 0.045],
+      rotation: [0, 0, Math.PI / 2],
+    }))
+  );
+  spoolRackPorcelainGeoCache.set(key, merged);
+  return merged;
+}
+
 // 10. Realistic Overhead MV (11 kV) & LV (0.4 kV) Utility Poles, Crossarms, Insulators, Multi-Wire Conductors & Service Drops
 const SecondarySpoolRack: React.FC<{
   position: [number, number, number];
   steelMat: THREE.Material;
   porcelainMat: THREE.Material;
   spacing?: number;
-}> = ({ position, steelMat, porcelainMat, spacing = 0.22 }) => (
-  <group position={position}>
-    <mesh castShadow>
-      <boxGeometry args={[0.075, 0.78, 0.1]} />
-      <primitive object={steelMat} attach="material" />
-    </mesh>
-    {[0, 1, 2, 3].map((idx) => (
-      <mesh
-        key={idx}
-        position={[0, 0.33 - idx * spacing, 0.045]}
-        rotation={[0, 0, Math.PI / 2]}
-      >
-        <cylinderGeometry args={[0.036, 0.036, 0.075, 8]} />
-        <primitive object={porcelainMat} attach="material" />
-      </mesh>
-    ))}
-  </group>
-);
+}> = ({ position, steelMat, porcelainMat, spacing = 0.22 }) => {
+  const spoolsGeo = useMemo(() => getSpoolRackPorcelainGeo(spacing), [spacing]);
+  return (
+    <group position={position}>
+      <mesh scale={[0.075, 0.78, 0.1]} geometry={UNIT_BOX_GEO} material={steelMat} />
+      <mesh geometry={spoolsGeo} material={porcelainMat} />
+    </group>
+  );
+};
 
 const ClickableConductorSpan: React.FC<{
   segment: DistributionSegment;
@@ -2180,7 +2286,7 @@ const ClickableConductorSpan: React.FC<{
   gridOnline: boolean;
   floodActive: boolean;
   onSelect: (id: string) => void;
-}> = ({
+}> = React.memo(({
   segment,
   fromNode,
   toNode,
@@ -2192,76 +2298,120 @@ const ClickableConductorSpan: React.FC<{
   floodActive,
   onSelect,
 }) => {
-  const { wirePolylines, hitCurveGeo } = useMemo(() => {
-    const fromPins = getConductorAttachmentPoints(fromNode, segment.circuitKind, 'from', graph.config);
-    const toPins = getConductorAttachmentPoints(toNode, segment.circuitKind, 'to', graph.config);
-    const wires = fromPins.map((start, idx) => ({
-      idx,
-      points: generateCatenaryPoints(start, toPins[idx] ?? toPins[0], segment.sagM, 8),
-    }));
-    const midStart = fromPins[Math.min(1, fromPins.length - 1)];
-    const midEnd = toPins[Math.min(1, toPins.length - 1)];
-    const centerPts = generateCatenaryPoints(midStart, midEnd, segment.sagM, 6);
-    const curve = new THREE.CatmullRomCurve3(centerPts.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
-    const hitGeo = new THREE.TubeGeometry(curve, 6, 0.24, 4, false);
-    return { wirePolylines: wires, hitCurveGeo: hitGeo };
-  }, [fromNode, toNode, segment, graph.config]);
-
-  useEffect(() => {
-    return () => {
-      hitCurveGeo.dispose();
-    };
-  }, [hitCurveGeo]);
-
   const isHighlighted = isSelected || isUpstream || isDownstream;
   const isDeEnergized =
     (segment.voltageKv >= 10 && !gridOnline) ||
     (floodActive && segment.feederId === 'LV-F3');
 
-  const getWireColor = (wireIdx: number): string => {
-    if (isSelected) return '#F59E0B';
-    if (isUpstream) return '#38BDF8';
-    if (isDownstream) return '#10B981';
-    if (segment.circuitKind === 'mv_3phase') {
-      return isDeEnergized ? '#6E7782' : '#AEB8C4';
-    }
-    if (segment.circuitKind === 'lv_3phase_neutral') {
-      // 3 dark insulated phase conductors + 1 bare/gray ACSR neutral messenger
-      return wireIdx === 3 ? '#7B8794' : isDeEnergized ? '#3B424D' : '#232933';
-    }
-    // Service drop (insulated twisted drop + neutral)
-    return wireIdx === 3 ? '#64748B' : '#1E293B';
-  };
-
-  const radius =
+  const baseRadius =
     segment.circuitKind === 'mv_3phase'
       ? graph.config.mvConductorRadiusM
       : segment.circuitKind === 'lv_3phase_neutral'
       ? graph.config.lvConductorRadiusM
       : graph.config.serviceDropRadiusM;
+  const radius = isSelected ? baseRadius * 1.45 : isHighlighted ? baseRadius * 1.25 : baseRadius;
 
+  const { phaseGeo, neutralGeo, hitCurveGeo } = useMemo(() => {
+    const fromPins = getConductorAttachmentPoints(fromNode, segment.circuitKind, 'from', graph.config);
+    const toPins = getConductorAttachmentPoints(toNode, segment.circuitKind, 'to', graph.config);
+
+    const phaseTubes: THREE.BufferGeometry[] = [];
+    const neutralTubes: THREE.BufferGeometry[] = [];
+    const splitNeutral = !isHighlighted && segment.circuitKind !== 'mv_3phase';
+
+    fromPins.forEach((start, idx) => {
+      const pts = generateCatenaryPoints(start, toPins[idx] ?? toPins[0], segment.sagM, 8);
+      const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
+      const tube = new THREE.TubeGeometry(curve, 10, radius, 4, false);
+      if (splitNeutral && idx === 3) {
+        neutralTubes.push(tube);
+      } else {
+        phaseTubes.push(tube);
+      }
+    });
+
+    const pGeo = phaseTubes.length > 0 ? mergeGeometries(phaseTubes, false) : null;
+    for (const g of phaseTubes) g.dispose();
+    const nGeo = neutralTubes.length > 0 ? mergeGeometries(neutralTubes, false) : null;
+    for (const g of neutralTubes) g.dispose();
+
+    const midStart = fromPins[Math.min(1, fromPins.length - 1)];
+    const midEnd = toPins[Math.min(1, toPins.length - 1)];
+    const centerPts = generateCatenaryPoints(midStart, midEnd, segment.sagM, 6);
+    const curve = new THREE.CatmullRomCurve3(centerPts.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
+    const hitGeo = new THREE.TubeGeometry(curve, 6, 0.24, 4, false);
+
+    return { phaseGeo: pGeo, neutralGeo: nGeo, hitCurveGeo: hitGeo };
+  }, [fromNode, toNode, segment, graph.config, radius, isHighlighted]);
+
+  useEffect(() => {
+    return () => {
+      phaseGeo?.dispose();
+      neutralGeo?.dispose();
+      hitCurveGeo.dispose();
+    };
+  }, [phaseGeo, neutralGeo, hitCurveGeo]);
+
+  const phaseColor = isSelected
+    ? '#F59E0B'
+    : isUpstream
+    ? '#38BDF8'
+    : isDownstream
+    ? '#10B981'
+    : segment.circuitKind === 'mv_3phase'
+    ? isDeEnergized
+      ? '#6E7782'
+      : '#AEB8C4'
+    : segment.circuitKind === 'lv_3phase_neutral'
+    ? isDeEnergized
+      ? '#3B424D'
+      : '#232933'
+    : '#1E293B';
+
+  const neutralColor = segment.circuitKind === 'lv_3phase_neutral' ? '#7B8794' : '#64748B';
   const isMetallic = segment.circuitKind === 'mv_3phase';
+  const emissiveHex = isHighlighted ? phaseColor : '#000000';
+  const emissiveInt = isSelected ? 0.25 : isHighlighted ? 0.12 : 0;
+
+  const phaseMat = useMemo(
+    () =>
+      getCachedStandardMaterial(
+        `span_p_${phaseColor}_${emissiveHex}_${emissiveInt.toFixed(2)}_${isMetallic ? 1 : 0}`,
+        {
+          color: phaseColor,
+          emissive: emissiveHex,
+          emissiveIntensity: emissiveInt,
+          metalness: isMetallic ? 0.72 : 0.22,
+          roughness: isMetallic ? 0.32 : 0.68,
+        }
+      ),
+    [phaseColor, emissiveHex, emissiveInt, isMetallic]
+  );
+
+  const neutralMat = useMemo(
+    () =>
+      getCachedStandardMaterial(`span_n_${neutralColor}`, {
+        color: neutralColor,
+        metalness: 0.72,
+        roughness: 0.32,
+      }),
+    [neutralColor]
+  );
+
+  const hitMat = useMemo(
+    () => getCachedBasicMaterial('transparent_hit', { transparent: true, opacity: 0, depthWrite: false }),
+    []
+  );
 
   return (
     <group>
-      {wirePolylines.map((w) => (
-        <CatenaryConductorTube
-          key={`${segment.id}_w${w.idx}`}
-          points={w.points}
-          radius={isSelected ? radius * 1.45 : isHighlighted ? radius * 1.25 : radius}
-          color={getWireColor(w.idx)}
-          emissive={isHighlighted ? getWireColor(w.idx) : '#000000'}
-          emissiveIntensity={isSelected ? 0.25 : isHighlighted ? 0.12 : 0}
-          metalness={isMetallic || w.idx === 3 ? 0.72 : 0.22}
-          roughness={isMetallic || w.idx === 3 ? 0.32 : 0.68}
-          tubularSegments={10}
-          radialSegments={4}
-        />
-      ))}
+      {phaseGeo && <mesh geometry={phaseGeo} material={phaseMat} />}
+      {neutralGeo && <mesh geometry={neutralGeo} material={neutralMat} />}
 
       {/* Invisible wider raycast envelope so thin physical conductors are easy to click */}
       <mesh
         geometry={hitCurveGeo}
+        material={hitMat}
         onClick={(e) => {
           e.stopPropagation();
           onSelect(segment.id);
@@ -2273,12 +2423,10 @@ const ClickableConductorSpan: React.FC<{
         onPointerOut={() => {
           document.body.style.cursor = 'default';
         }}
-      >
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-      </mesh>
+      />
     </group>
   );
-};
+});
 
 export const OverheadDistributionNetwork: React.FC<{
   graph: DistributionNetworkGraph;
@@ -2288,7 +2436,7 @@ export const OverheadDistributionNetwork: React.FC<{
   floodActive: boolean;
   visible: boolean;
   onSelectDistributionItem: (id: string) => void;
-}> = ({
+}> = React.memo(({
   graph,
   trace,
   selectedId,
@@ -2302,6 +2450,22 @@ export const OverheadDistributionNetwork: React.FC<{
   const steelMat = useMemo(() => getGalvanizedSteelMaterial(), []);
   const porcelainMat = useMemo(() => getPorcelainInsulatorMaterial(), []);
   const copperMat = useMemo(() => getCopperMaterial(), []);
+  const collarMat = useMemo(
+    () => getCachedStandardMaterial('pole_collar_64748b', { color: '#64748B', roughness: 0.92 }),
+    []
+  );
+  const mvTagMat = useMemo(
+    () => getCachedStandardMaterial('pole_tag_facc15', { color: '#FACC15', roughness: 0.5 }),
+    []
+  );
+  const lvTagMat = useMemo(
+    () => getCachedStandardMaterial('pole_tag_e2e8f0', { color: '#E2E8F0', roughness: 0.5 }),
+    []
+  );
+  const hitMat = useMemo(
+    () => getCachedBasicMaterial('transparent_hit', { transparent: true, opacity: 0, depthWrite: false }),
+    []
+  );
 
   const nodeById = useMemo(
     () => new Map(graph.nodes.map((n) => [n.id, n])),
@@ -2312,7 +2476,7 @@ export const OverheadDistributionNetwork: React.FC<{
 
   return (
     <group>
-      {/* MV 11 kV Spun-Concrete Utility Poles (8.6m tall, steel crossarm + V-braces, 3 porcelain insulators, optional disconnect & underbuilt LV rack) */}
+      {/* MV 11 kV Spun-Concrete Utility Poles */}
       {graph.nodes
         .filter((n) => n.kind === 'mv_pole')
         .map((p) => {
@@ -2327,6 +2491,7 @@ export const OverheadDistributionNetwork: React.FC<{
             : isDown
             ? '#10B981'
             : '#F59E0B';
+          const ringMat = getCachedBasicMaterial(`ring_${ringColor}`, { color: ringColor, side: THREE.DoubleSide });
 
           return (
             <group
@@ -2345,21 +2510,24 @@ export const OverheadDistributionNetwork: React.FC<{
                 document.body.style.cursor = 'default';
               }}
             >
-              {/* Concrete Foundation Collar */}
-              <mesh position={[0, 0.12, 0]} receiveShadow>
-                <cylinderGeometry args={[0.25, 0.31, 0.24, 8]} />
-                <meshStandardMaterial color="#64748B" roughness={0.92} />
-              </mesh>
-              {/* Tapered Spun-Concrete Pole (8.6m) */}
-              <mesh position={[0, graph.config.mvPoleHeightM / 2, 0]} castShadow>
-                <cylinderGeometry args={[0.11, 0.175, graph.config.mvPoleHeightM, 8]} />
-                <primitive object={concretePoleMat} attach="material" />
-              </mesh>
-              {/* Galvanized Steel Crossarm + Diagonal V-Braces */}
-              <mesh position={[0, graph.config.mvCrossarmHeightM, 0]} castShadow>
-                <boxGeometry args={[2.15, 0.13, 0.13]} />
-                <primitive object={steelMat} attach="material" />
-              </mesh>
+              <mesh
+                position={[0, 0.12, 0]}
+                geometry={getSharedCylinderGeometry(0.25, 0.31, 0.24, 8)}
+                material={collarMat}
+                receiveShadow
+              />
+              <mesh
+                position={[0, graph.config.mvPoleHeightM / 2, 0]}
+                geometry={getSharedCylinderGeometry(0.11, 0.175, graph.config.mvPoleHeightM, 8)}
+                material={concretePoleMat}
+                castShadow
+              />
+              <mesh
+                position={[0, graph.config.mvCrossarmHeightM, 0]}
+                scale={[2.15, 0.13, 0.13]}
+                geometry={UNIT_BOX_GEO}
+                material={steelMat}
+              />
               <LatticeBar
                 from={[0, graph.config.mvCrossarmHeightM - 0.58, 0.08]}
                 to={[-0.58, graph.config.mvCrossarmHeightM - 0.04, 0.08]}
@@ -2372,7 +2540,6 @@ export const OverheadDistributionNetwork: React.FC<{
                 thickness={0.04}
                 material={steelMat}
               />
-              {/* 3 Distinct Porcelain Pin/Post Insulators at exact MV phase offsets */}
               {graph.config.mvPhaseOffsetsM.map((ix, i) => (
                 <PorcelainBushing
                   key={i}
@@ -2381,47 +2548,43 @@ export const OverheadDistributionNetwork: React.FC<{
                   radius={0.048}
                 />
               ))}
-              {/* Optional Pole-Top Air-Break Disconnect Switch + Operating Handle Rod */}
               {p.hasDisconnectSwitch && (
                 <group position={[0, graph.config.mvCrossarmHeightM - 0.65, 0.2]}>
-                  <mesh castShadow>
-                    <boxGeometry args={[1.75, 0.1, 0.12]} />
-                    <primitive object={steelMat} attach="material" />
-                  </mesh>
+                  <mesh scale={[1.75, 0.1, 0.12]} geometry={UNIT_BOX_GEO} material={steelMat} />
                   {graph.config.mvPhaseOffsetsM.map((sx, si) => (
-                    <mesh key={si} position={[sx * 0.9, -0.18, 0.12]} rotation={[gridOnline ? 0.12 : 0.65, 0, 0]}>
-                      <cylinderGeometry args={[0.02, 0.02, 0.38, 6]} />
-                      <primitive object={copperMat} attach="material" />
-                    </mesh>
+                    <mesh
+                      key={si}
+                      position={[sx * 0.9, -0.18, 0.12]}
+                      rotation={[gridOnline ? 0.12 : 0.65, 0, 0]}
+                      geometry={getSharedCylinderGeometry(0.02, 0.02, 0.38, 6)}
+                      material={copperMat}
+                    />
                   ))}
-                  {/* Operating Handle Pipe */}
-                  <mesh position={[0.2, -2.8, 0]}>
-                    <cylinderGeometry args={[0.014, 0.014, 5.4, 6]} />
-                    <primitive object={steelMat} attach="material" />
-                  </mesh>
+                  <mesh
+                    position={[0.2, -2.8, 0]}
+                    geometry={getSharedCylinderGeometry(0.014, 0.014, 5.4, 6)}
+                    material={steelMat}
+                  />
                 </group>
               )}
-              {/* Copper Earthing Down-Conductor */}
               {p.earthing && (
-                <mesh position={[0.19, 3.6, 0]}>
-                  <cylinderGeometry args={[0.012, 0.012, 7.2, 5]} />
-                  <primitive object={copperMat} attach="material" />
-                </mesh>
+                <mesh
+                  position={[0.19, 3.6, 0]}
+                  geometry={getSharedCylinderGeometry(0.012, 0.012, 7.2, 5)}
+                  material={copperMat}
+                />
               )}
-              {/* Guy / Stay Wire & Anchor Block */}
               {p.isAngleStay && (
                 <group>
-                  <mesh position={[1.45, 3.75, 0]} rotation={[0, 0, 0.37]}>
-                    <cylinderGeometry args={[0.014, 0.014, 7.8, 5]} />
-                    <primitive object={steelMat} attach="material" />
-                  </mesh>
-                  <mesh position={[2.85, 0.14, 0]}>
-                    <boxGeometry args={[0.38, 0.28, 0.38]} />
-                    <meshStandardMaterial color="#64748B" roughness={0.9} />
-                  </mesh>
+                  <mesh
+                    position={[1.45, 3.75, 0]}
+                    rotation={[0, 0, 0.37]}
+                    geometry={getSharedCylinderGeometry(0.014, 0.014, 7.8, 5)}
+                    material={steelMat}
+                  />
+                  <mesh position={[2.85, 0.14, 0]} scale={[0.38, 0.28, 0.38]} geometry={UNIT_BOX_GEO} material={collarMat} />
                 </group>
               )}
-              {/* Underbuilt 4-Spool Vertical LV Rack on Shared MV/LV Poles */}
               {p.underbuiltLv && (
                 <SecondarySpoolRack
                   position={[0, graph.config.lvRackTopHeightM - 0.33, 0.2]}
@@ -2430,28 +2593,26 @@ export const OverheadDistributionNetwork: React.FC<{
                   spacing={graph.config.lvSpoolSpacingM}
                 />
               )}
-              {/* Pole Identification Tag */}
-              <mesh position={[0, 2.2, 0.18]}>
-                <boxGeometry args={[0.28, 0.14, 0.02]} />
-                <meshStandardMaterial color="#FACC15" roughness={0.5} />
-              </mesh>
-              {/* Selection / Upstream / Downstream Base Highlight */}
+              <mesh position={[0, 2.2, 0.18]} scale={[0.28, 0.14, 0.02]} geometry={UNIT_BOX_GEO} material={mvTagMat} />
               {(isSelected || isTraced) && (
-                <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.05, 0]}>
-                  <ringGeometry args={[0.45, isSelected ? 0.78 : 0.65, 24]} />
-                  <meshBasicMaterial color={ringColor} side={THREE.DoubleSide} />
-                </mesh>
+                <mesh
+                  rotation={[-Math.PI / 2, 0, 0]}
+                  position={[0, 0.05, 0]}
+                  scale={[isSelected ? 0.78 : 0.65, isSelected ? 0.78 : 0.65, 1]}
+                  geometry={UNIT_RING_32_GEO}
+                  material={ringMat}
+                />
               )}
-              {/* Invisible easy-click pole column */}
-              <mesh position={[0, 4.3, 0]}>
-                <cylinderGeometry args={[0.55, 0.55, 8.6, 6]} />
-                <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-              </mesh>
+              <mesh
+                position={[0, 4.3, 0]}
+                geometry={getSharedCylinderGeometry(0.55, 0.55, 8.6, 6)}
+                material={hitMat}
+              />
             </group>
           );
         })}
 
-      {/* Standalone 0.4 kV LV Utility Poles (6.2m tall, 4-spool vertical secondary rack, ID tag) */}
+      {/* Standalone 0.4 kV LV Utility Poles */}
       {graph.nodes
         .filter((n) => n.kind === 'lv_pole')
         .map((p) => {
@@ -2466,6 +2627,7 @@ export const OverheadDistributionNetwork: React.FC<{
             : isDown
             ? '#10B981'
             : '#F59E0B';
+          const ringMat = getCachedBasicMaterial(`ring_${ringColor}`, { color: ringColor, side: THREE.DoubleSide });
 
           return (
             <group
@@ -2484,39 +2646,44 @@ export const OverheadDistributionNetwork: React.FC<{
                 document.body.style.cursor = 'default';
               }}
             >
-              <mesh position={[0, 0.09, 0]} receiveShadow>
-                <cylinderGeometry args={[0.19, 0.23, 0.18, 8]} />
-                <meshStandardMaterial color="#64748B" roughness={0.92} />
-              </mesh>
-              <mesh position={[0, graph.config.lvPoleHeightM / 2, 0]} castShadow>
-                <cylinderGeometry args={[0.085, 0.125, graph.config.lvPoleHeightM, 7]} />
-                <primitive object={woodPoleMat} attach="material" />
-              </mesh>
+              <mesh
+                position={[0, 0.09, 0]}
+                geometry={getSharedCylinderGeometry(0.19, 0.23, 0.18, 8)}
+                material={collarMat}
+                receiveShadow
+              />
+              <mesh
+                position={[0, graph.config.lvPoleHeightM / 2, 0]}
+                geometry={getSharedCylinderGeometry(0.085, 0.125, graph.config.lvPoleHeightM, 7)}
+                material={woodPoleMat}
+                castShadow
+              />
               <SecondarySpoolRack
                 position={[0, graph.config.lvRackTopHeightM - 0.33, 0.14]}
                 steelMat={steelMat}
                 porcelainMat={porcelainMat}
                 spacing={graph.config.lvSpoolSpacingM}
               />
-              <mesh position={[0, 1.9, 0.12]}>
-                <boxGeometry args={[0.22, 0.12, 0.02]} />
-                <meshStandardMaterial color="#E2E8F0" roughness={0.5} />
-              </mesh>
+              <mesh position={[0, 1.9, 0.12]} scale={[0.22, 0.12, 0.02]} geometry={UNIT_BOX_GEO} material={lvTagMat} />
               {(isSelected || isTraced) && (
-                <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.05, 0]}>
-                  <ringGeometry args={[0.38, isSelected ? 0.68 : 0.56, 24]} />
-                  <meshBasicMaterial color={ringColor} side={THREE.DoubleSide} />
-                </mesh>
+                <mesh
+                  rotation={[-Math.PI / 2, 0, 0]}
+                  position={[0, 0.05, 0]}
+                  scale={[isSelected ? 0.68 : 0.56, isSelected ? 0.68 : 0.56, 1]}
+                  geometry={UNIT_RING_32_GEO}
+                  material={ringMat}
+                />
               )}
-              <mesh position={[0, 3.1, 0]}>
-                <cylinderGeometry args={[0.45, 0.45, 6.2, 6]} />
-                <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-              </mesh>
+              <mesh
+                position={[0, 3.1, 0]}
+                geometry={getSharedCylinderGeometry(0.45, 0.45, 6.2, 6)}
+                material={hitMat}
+              />
             </group>
           );
         })}
 
-      {/* Individual Multi-Wire 11 kV (3 bare wires), 0.4 kV (4 wires: 3 phase + neutral), and Orthogonal Service Drops */}
+      {/* Individual Multi-Wire 11 kV, 0.4 kV, and Orthogonal Service Drops */}
       {graph.segments.map((seg) => {
         const fromNode = nodeById.get(seg.fromNodeId);
         const toNode = nodeById.get(seg.toNodeId);
@@ -2539,4 +2706,4 @@ export const OverheadDistributionNetwork: React.FC<{
       })}
     </group>
   );
-};
+});
